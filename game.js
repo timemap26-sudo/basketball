@@ -575,15 +575,15 @@
     p.chase = 0;
     if (hardCpu(p)) {
       // trailing, it goes for the big shots: more bombs, from farther out, and half-court 10s when desperate
-      const ch = chaseLevel(p.team), deepP = [0.5, 0.65, 0.78, 0.88][ch];
-      const r = Math.random() * (newPoss ? 1 : 2); // a catch from a teammate is less likely to start a new one
+      const ch = chaseLevel(p.team), deepP = [0.6, 0.7, 0.85, 0.92][ch];
+      const r = Math.random();
       // the big man bombs less often, unless the team is chasing hard
-      if (r < deepP && (p.idx !== 2 || ch >= 2 || Math.random() < 0.4)) {
+      if (r < deepP && (p.idx !== 2 || ch >= 2 || Math.random() < 0.65)) {
         p.plan = 'deep'; p.chase = ch;
         p.deepR = ch >= 3 ? rand(12.9, 13.8) : ch >= 2 ? rand(9.6, 11.6) : ch >= 1 ? rand(8.8, 11.4) : rand(8.0, 11.2);
       }
-      else if (r < deepP + 0.15) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
-      else if (r < deepP + 0.27) p.special = 'alley';
+      else if (r < deepP + 0.12) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
+      else if (r < deepP + 0.2) p.special = 'alley';
     }
     if (game.humans[p.team]) ctrl[p.team] = p;
     return wasShot;
@@ -1548,7 +1548,7 @@
       }
     }
     if (p.plan === 'three' && p.planT > 3.5) p.plan = 'drive';
-    if (p.plan === 'deep' && p.planT > (p.chase ? 7 : 5)) p.plan = 'drive';
+    if (p.plan === 'deep' && p.planT > (p.chase ? 8 : 6.5)) p.plan = 'drive';
     const hard = hardCpu(p);
 
     if (p.lockT <= 0 && p.aiT <= 0 && p.y === 0 && p.state === 'idle' && game.phase === 'live') {
@@ -1565,7 +1565,7 @@
         }
         // 4- to 10-point bombs: from the deep spot, or now and then when open
         if (p.plan === 'deep' && d > 7.55 && d < 16 && d < (p.deepR || 9) + 0.7 &&
-            (p.deepR < 12.4 || shotPoints(p.x, p.z, attackHoop(p.team)) === 10) && Math.random() < 0.55) {
+            (p.deepR < 12.4 || shotPoints(p.x, p.z, attackHoop(p.team)) === 10) && Math.random() < 0.75) {
           if (p.chase) floatText(p.chase >= 3 ? '追分！10 分！' : '追分！', p.x, p.height + 1.0, p.z, '#ff8a5c', 22);
           return aiShoot(p);
         }
@@ -1577,7 +1577,7 @@
       if (three && d < 8.4 && no.d > (p.plan === 'three' ? 1.15 : 1.8) && Math.random() < (p.plan === 'three' ? 0.5 : 0.2)) return aiShoot(p);
       if (!three && d > 3.5 && no.d > 1.7 && Math.random() < 0.18) return aiShoot(p);
       if ((sc < 2.2 || (game.clock > 0 && game.clock < 2.2)) && d < 15) return aiShoot(p);
-      if (Math.random() < (d > 14 ? 0.05 : 0.17)) {
+      if (!(hard && p.plan === 'deep') && Math.random() < (d > 14 ? 0.05 : 0.17)) { // a deep-shot play keeps the ball
         const r = bestPassTarget(p, false);
         if (r) return passTo(p, r);
       }

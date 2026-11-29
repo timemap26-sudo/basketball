@@ -3039,7 +3039,7 @@
     const show = online ? 0 : game.playTime < 25 ? 1 : 0.45;
     ctx.globalAlpha = show;
     const txt = '方向鍵 移動 · A/Shift 衝刺 · W 跳（籃板｜蓋帽）· D 投籃/灌籃 · S 花式灌籃/抄截 · A+S 遠距灌籃 · X 傳球/換人 · R 空中接力 · 空白 晃人 · '
-      + (game.online || net.role ? 'Esc 離開對戰' : 'P 暫停') + ' · M 靜音';
+      + (game.online || net.role ? 'Esc 離開對戰' : 'P 暫停 · Q 結束比賽') + ' · M 靜音';
     ctx.font = font(13, 600); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const w = ctx.measureText(txt).width + 24;
     ctx.fillStyle = 'rgba(8,10,20,0.7)'; rrect(VW / 2 - w / 2, VH - 30, w, 22, 6); ctx.fill();
@@ -3055,9 +3055,10 @@
 
   function drawQuitButton() {
     const { x, y, w, h } = QUIT_BTN;
-    ctx.fillStyle = 'rgba(8,10,20,0.8)'; rrect(x, y, w, h, 10); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,120,100,0.75)'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.font = font(17, 800); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // a solid red button so it stands out against the dark stands
+    ctx.fillStyle = '#d93a26'; rrect(x, y, w, h, 12); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = font(19, 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('✕ 結束比賽', x + w / 2, y + h / 2 + 1);
   }
 

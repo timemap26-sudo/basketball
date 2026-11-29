@@ -468,6 +468,8 @@
     };
   }
   const reachOf = (p) => p.height * 1.22 + p.y + (p.y > 0.05 ? 0.15 : 0);
+  // the hard CPU also goes for long bombs, alley-oops and long take-off dunks
+  const hardCpu = (p) => !game.demo && cpuTeam(p.team) && game.diff === 2;
   const skillOf = (p) => (game.demo ? 0.74 : cpuTeam(p.team) ? DIFFS[game.diff].oppSkill : 0.76);
 
   function newStats() {
@@ -543,11 +545,20 @@
   // =====================================================================
   function giveTo(p, forceReset) {
     const wasShot = ball.shot;
+    const newPoss = p.team !== game.possession;
     if (forceReset || p.team !== game.possession || ball.touchedRim) game.shotClock = 24;
     ball.holder = p; ball.state = 'held'; ball.pass = null; ball.shot = null;
     ball.touchedRim = false; ball.lastTeam = p.team; ball.ignore = null;
     game.possession = p.team;
     p.plan = Math.random() < (p.idx === 2 ? 0.25 : 0.55) ? 'three' : 'drive'; p.planT = 0; p.aiT = rand(0.1, 0.3);
+    // a hard CPU picks a highlight play for the trip: a 4- to 10-point bomb, a long take-off dunk or an alley-oop
+    p.special = null;
+    if (hardCpu(p)) {
+      const r = Math.random() * (newPoss ? 1 : 2); // a catch from a teammate is less likely to start a new one
+      if (r < 0.3 && p.idx !== 2) { p.plan = 'deep'; p.deepR = rand(8.0, 11.2); }
+      else if (r < 0.5) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
+      else if (r < 0.65) p.special = 'alley';
+    }
     if (game.humans[p.team]) ctrl[p.team] = p;
     return wasShot;
   }
@@ -660,7 +671,8 @@
     }
     contest = Math.min(contest, 1.6);
     const deep = Math.max(0, d - 7.4);
-    const sigma = (0.022 + 0.0058 * d + 0.016 * deep ** 1.35) * (1 + 3.0 * (1 - q)) * (1 + 0.8 * contest) * (three ? 0.8 : 1);
+    const bomb = pts >= 4 && hardCpu(p) ? 0.72 : 1; // the hard CPU is a real long-range shooter
+    const sigma = (0.022 + 0.0058 * d + 0.016 * deep ** 1.35) * (1 + 3.0 * (1 - q)) * (1 + 0.8 * contest) * (three ? 0.8 : 1) * bomb;
     let tx = hp.x + gauss() * sigma, tz = hp.z + gauss() * sigma;
     // a human release inside the green zone always goes in, from any distance, and can't be blocked;
     // the custom make rate for your team applies to every distance (2 points out to 10 points).
@@ -1459,11 +1471,24 @@
       }
     }
     if (p.plan === 'three' && p.planT > 3.5) p.plan = 'drive';
+    if (p.plan === 'deep' && p.planT > 5) p.plan = 'drive';
+    const hard = hardCpu(p);
 
     if (p.lockT <= 0 && p.aiT <= 0 && p.y === 0 && p.state === 'idle' && game.phase === 'live') {
       p.aiT = rand(0.18, 0.34);
       const sc = game.shotClock;
       if (front && d < 2.9 && Math.random() < 0.8) return startDunk(p);
+      if (hard) {
+        // long take-off dunk from the distance picked for this trip (SKY WALK beyond 9 m)
+        if (p.special === 'sky' && front && d > 4.2 && d <= p.skyD) { p.special = null; return startDunk(p, FANCY_DUNKS); }
+        // alley-oop to the teammate nearest the rim
+        if (p.special === 'alley' && front && d > 5 && d < 13) {
+          const mate = teams[p.team].filter((q) => q !== p).sort((a, b) => hyp(a.x - hp.x, a.z - hp.z) - hyp(b.x - hp.x, b.z - hp.z))[0];
+          if (mate && hyp(mate.x - hp.x, mate.z - hp.z) < 8 && mate.state === 'idle') { p.special = null; if (alleyOop(p)) return; }
+        }
+        // 4- to 10-point bombs: from the deep spot, or now and then when open
+        if (d > 7.55 && d < 16 && (p.plan === 'deep' ? d < (p.deepR || 9) + 0.7 && Math.random() < 0.55 : no.d > 1.2 && Math.random() < (d < 12.3 ? 0.07 : 0.02))) return aiShoot(p);
+      }
       if (front && d > 4 && d < 13 && no.d > 2.2 && Math.random() < 0.04) return startDunk(p, FANCY_DUNKS);
       if (d > 7.55 && d < 11.6 && no.d > 2.6 && Math.random() < 0.05) return aiShoot(p);
       if (front && d < 4.0 && no.d > 1.1 && Math.random() < 0.3) return aiShoot(p);
@@ -1477,7 +1502,10 @@
     }
     // movement
     let tx, tz, sprint = d > 11;
-    if (p.plan === 'three' && d > 6.0) {
+    if (p.plan === 'deep' && d > 7.2) {
+      const ang = clamp(Math.atan2(p.z - hp.z, (p.x - hp.x) * hp.dir), -1.0, 1.0), R = p.deepR || 9;
+      tx = hp.x + hp.dir * Math.cos(ang) * R; tz = hp.z + Math.sin(ang) * R;
+    } else if (p.plan === 'three' && d > 6.0) {
       const ang = clamp(Math.atan2(p.z - hp.z, (p.x - hp.x) * hp.dir), -1.3, 1.3);
       tx = hp.x + hp.dir * Math.cos(ang) * 7.3; tz = hp.z + Math.sin(ang) * 7.3;
     } else {

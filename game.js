@@ -707,9 +707,9 @@
     const green = p.userShot && q >= 0.999;
     const light = p.userShot && !green && q >= Q_LIGHT;
     const opt = !game.demo && !cpuTeam(p.team) ? THREE_OPTS[game.threeIdx] : null;
-    // the hard CPU is a real long-range shooter: its 4- to 9-point bombs fall about half the time and its
-    // half-court 10s about a quarter of the time, less with a defender right on it
-    const cpuBomb = !p.userShot && pts >= 4 && hardCpu(p) ? (pts >= 10 ? 0.28 : 0.52) * (1 - 0.3 * contest / 1.6) : null;
+    // the hard CPU is a deadly long-range shooter: its 4- to 10-point bombs fall well over 60% of the time,
+    // a little less with a defender right on it
+    const cpuBomb = !p.userShot && pts >= 4 && hardCpu(p) ? 0.68 * (1 - 0.15 * contest / 1.6) : null;
     const rate = green ? null : p.userShot && !light ? 0 : cpuBomb != null ? cpuBomb : opt;
     const sure = green || (rate != null && Math.random() < rate);
     if (sure) { tx = hp.x; tz = hp.z; }

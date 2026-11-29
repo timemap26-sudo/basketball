@@ -80,14 +80,16 @@
     { en: 'DOUBLE PUMP!', zh: '空中拉桿灌籃' },
     { en: '540° JAM!', zh: '540 度灌籃' },
     { en: 'CRADLE JAM!', zh: '搖籃灌籃' },
+    { en: 'POSTERIZED!', zh: '飛越人頭灌籃' }, // only when you dunk over a defender standing under the rim
     { en: 'ALLEY-OOP!', zh: '空中接力灌籃' },
     { en: 'SKY WALK!', zh: '飛天灌籃' },
   ];
   const SKY_DUNK = DUNKS[DUNKS.length - 1];
   const ALLEY_DUNK = DUNKS[DUNKS.length - 2];
+  const POSTER_DUNK = DUNKS[DUNKS.length - 3];
   // D dunks are the power ones; S picks a fancy one
   const POWER_DUNKS = [DUNKS[0], DUNKS[2]];
-  const FANCY_DUNKS = DUNKS.filter((d) => !POWER_DUNKS.includes(d) && d !== ALLEY_DUNK && d !== SKY_DUNK);
+  const FANCY_DUNKS = DUNKS.filter((d) => !POWER_DUNKS.includes(d) && d !== ALLEY_DUNK && d !== SKY_DUNK && d !== POSTER_DUNK);
   // A + S takes off from any distance
   const LONG_DUNK_R = Infinity; // A + S: fly in from anywhere
   // offensive spots: [distance from hoop, angle] (angle 0 = straight out to the court)
@@ -461,7 +463,7 @@
       wideK: clamp(Math.sqrt(r.kg / (r.height * r.height) / 24), 0.94, 1.18),
       x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, wantVx: 0, wantVz: 0, tx: 0, tz: 0,
       facing: team === 0 ? 1 : -1, state: 'idle', stateT: 0, runPhase: rand(0, 6), dribble: 0,
-      lockT: 0, stunT: 0, stealCD: 0, reachT: 0, jumpAt: -1, aiT: 0, spot: [0, 1, 5][idx], spotT: rand(2, 5),
+      lockT: 0, stunT: 0, duckT: 0, stealCD: 0, reachT: 0, jumpAt: -1, aiT: 0, spot: [0, 1, 5][idx], spotT: rand(2, 5),
       cutT: 0, driveSide: Math.random() < 0.5 ? 1 : -1, sprint: false, releaseAt: 0, follow: 0,
       dunk: null, plan: 'drive', planT: 0, userShot: false, catchT: 0, blinkPh: rand(0, 4),
       crossT: 0, crossCD: 0, crossSide: 1,
@@ -743,30 +745,57 @@
     return front && d < (fast ? 3.9 : 2.8);
   }
 
+  // a defender standing under the rim in the dunker's flight path (the one to leap over), or null
+  function posterVictim(p, hp, tx, tz) {
+    const vx = tx - p.x, vz = tz - p.z, L = hyp(vx, vz);
+    if (L < 0.6) return null;
+    let best = null, bt = 1e9;
+    for (const o of teams[1 - p.team]) {
+      if (o.y > 0.3 || o.state === 'dunk' || hyp(o.x - hp.x, o.z - hp.z) > 2.8) continue;
+      const t = ((o.x - p.x) * vx + (o.z - p.z) * vz) / (L * L);
+      const side = Math.abs((o.x - p.x) * vz - (o.z - p.z) * vx) / L;
+      if (t > 0.2 && t < 1.6 && side < 1.0 && t < bt) { bt = t; best = { o, t }; }
+    }
+    return best;
+  }
+
   function startDunk(p, set = DUNKS) {
     if (ball.holder !== p || p.state !== 'idle' || p.y > 0) return;
     const hi = attackHoop(p.team), hp = HOOPS[hi];
     p.state = 'dunk'; p.stateT = 0; p.vx = p.vz = p.vy = 0;
     // a long take-off flies longer and soars high in the middle of the flight
     const d = hyp(hp.x - p.x, hp.z - p.z), long = Math.max(0, d - 3.2);
-    const type = d > 9 ? SKY_DUNK : pick(set);
-    const up = Math.min(1.7, DUNK_UP * (1 + long * 0.2)), lift = Math.min(1.35, 1.05 + long * 0.13);
-    const arc = clamp((long - 2.5) * 0.25, 0, 3.2);
+    let type = d > 9 ? SKY_DUNK : pick(set.filter((t) => t !== POSTER_DUNK));
+    let up = Math.min(1.7, DUNK_UP * (1 + long * 0.2)), lift = Math.min(1.35, 1.05 + long * 0.13);
+    let arc = clamp((long - 2.5) * 0.25, 0, 3.2);
+    const tx = hp.x + hp.dir * 0.5, tz = hp.z + clamp(p.z - hp.z, -1, 1) * 0.25;
+    // you press dunk with a defender standing under the rim: leap over his head, legs spread
+    const pv = isHuman(p) && !game.demo ? posterVictim(p, hp, tx, tz) : null;
+    if (pv) {
+      type = POSTER_DUNK;
+      const need = pv.o.height * 0.8 + 0.3; // feet clear the top of his (ducked) head
+      const sd = 1 - Math.sqrt(1 - Math.min(0.95, pv.t)); // flight progress when passing over him
+      up = Math.max(up, 0.62);
+      lift = Math.max(lift, need * (pv.t > 0.8 ? 1 : 0.75));
+      arc = clamp(Math.max(arc, (need - lift * Math.sin(sd * Math.PI / 2)) / Math.max(0.25, Math.sin(sd * Math.PI))), 0, 3.2);
+      pv.o.jumpAt = -1; pv.o.stunT = Math.max(pv.o.stunT, up + 0.3); pv.o.duckT = up + 0.35; // he ducks
+      floatText('飛越！', p.x, p.height + 1.2, p.z, '#ffd54a', 28);
+      game.shake = Math.max(game.shake, 0.25);
+    }
     const slam = long > 3 ? 0.93 : DUNK_SLAM;
-    if (long > 0.5) {
+    if (pv) { /* already announced */ } else if (long > 0.5) {
       floatText('起飛！', p.x, p.height + 1.2, p.z, '#7fe8ff', 28);
       game.shake = Math.max(game.shake, 0.2);
     } else if (set === FANCY_DUNKS) floatText('花式灌籃！', p.x, p.height + 1.2, p.z, '#ff9cf0', 24);
     p.dunk = {
-      hp, hi, type, fx: p.x, fz: p.z, up, lift, arc, slam, dist: d, long: long > 0.5,
-      tx: hp.x + hp.dir * 0.5, tz: hp.z + clamp(p.z - hp.z, -1, 1) * 0.25,
-      slammed: false, blockChecked: false,
+      hp, hi, type, fx: p.x, fz: p.z, up, lift, arc, slam, dist: d, long: long > 0.5, tx, tz,
+      slammed: false, blockChecked: !!pv, over: pv ? pv.o : null, // can't be blocked: he's ducking
     };
     p.facing = -hp.dir;
     game.stats[p.team].fga++; ps(p).fga++;
-    reactDefenders(p, 2.6, true);
+    if (!pv) reactDefenders(p, 2.6, true);
     // on a long flight the defenders waiting under the rim time their jump for the arrival
-    if (long > 3) {
+    if (long > 3 && !pv) {
       for (const o of teams[1 - p.team]) {
         if (isHuman(o) || o.state !== 'idle' || hyp(o.x - hp.x, o.z - hp.z) > 2.6) continue;
         const prob = game.demo ? 0.5 : cpuTeam(o.team) ? DIFFS[game.diff].block : 0.5;
@@ -818,7 +847,7 @@
     ball.holder = null; ball.state = 'free';
     ball.x = D.hp.x; ball.z = D.hp.z; ball.y = Math.max(ball.y, HOOP_Y + 0.13);
     ball.vx = 0; ball.vz = 0; ball.vy = -7.5;
-    ball.shot = { team: p.team, hoop: D.hi, points: 2, shooter: p, dunk: true, scored: false, type: D.type, dist: D.dist || 0 };
+    ball.shot = { team: p.team, hoop: D.hi, points: 2, shooter: p, dunk: true, scored: false, type: D.type, dist: D.dist || 0, over: D.over ? D.over.name : null };
     ball.ignore = p; ball.ignoreT = 1.0; ball.lastTeam = p.team; ball.pass = null;
     D.hp.shake = 1; game.shake = 0.4;
     sfx.dunk();
@@ -1025,7 +1054,8 @@
     floatText(`+${pts}`, hp.x, HOOP_Y + 0.6, hp.z, TEAMS[team].light, 40);
     if (shot && shot.dunk) {
       const far = shot.dist > 4 ? `（${shot.dist.toFixed(1)} 公尺起飛）` : '';
-      banner(shot.type.en, `${name} ${shot.type.zh}！+2${far}`, '#ffd54a', 1.8);
+      if (shot.over) banner(shot.type.en, `${name} 從 ${shot.over} 頭上飛過去灌籃！+2`, '#ffd54a', 2.2);
+      else banner(shot.type.en, `${name} ${shot.type.zh}！+2${far}`, '#ffd54a', 1.8);
       sfx.cheer(true);
     } else if (pts >= 4) {
       const c = pts === 10 ? TEN_COLOR : POINT_LINES.find((l) => l.pts === pts).color;
@@ -1325,6 +1355,7 @@
     p.stateT += dt;
     if (p.lockT > 0) p.lockT -= dt;
     if (p.stunT > 0) p.stunT -= dt;
+    if (p.duckT > 0) p.duckT -= dt;
     if (p.stealCD > 0) p.stealCD -= dt;
     if (p.reachT > 0) p.reachT -= dt;
     if (p.crossCD > 0) p.crossCD -= dt;
@@ -2777,6 +2808,8 @@
     ctx.save();
     ctx.translate(P.x, P.y);
     ctx.scale(u, u);
+    const ducking = p.duckT > 0 && !air;
+    if (ducking) ctx.scale(1.08, 0.78); // crouched under the dunker flying over his head
     if (p.state === 'dunk' && p.dunk) {
       const t = p.dunk.type.en, turns = t.includes('360') ? 1 : t.includes('540') ? 1.5 : 0;
       if (turns) {
@@ -2808,7 +2841,10 @@
 
     // feet
     let fb, ff;
-    if (air) { fb = [-0.14, hipY * 0.35]; ff = [0.08, hipY * 0.25]; }
+    const straddle = p.state === 'dunk' && p.dunk && p.dunk.type === POSTER_DUNK &&
+      p.stateT < (p.dunk.up || DUNK_UP) * 1.1;
+    if (straddle) { fb = [-0.55, hipY * 0.5]; ff = [0.6, hipY * 0.45]; } // legs split wide over his head
+    else if (air) { fb = [-0.14, hipY * 0.35]; ff = [0.08, hipY * 0.25]; }
     else { fb = [-sw * 0.26 * amp, -Math.max(0, sw) * 0.12 * amp]; ff = [sw * 0.26 * amp, -Math.max(0, -sw) * 0.12 * amp]; }
     const W = p.wideK || 1; // build: heavier players are drawn wider
     const legW = 0.16 * W;
@@ -2816,7 +2852,7 @@
       ctx.beginPath(); ctx.ellipse(x + 0.06, y - 0.05, 0.15, 0.085, 0, 0, 6.283); blob(front ? T.color : shade(T.color.length === 7 ? T.color : '#888888', 0.8));
       ctx.fillStyle = '#fff'; ctx.fillRect(x - 0.08, y - 0.02, 0.28, 0.025);
     };
-    const mood = celebrate ? 'happy' : (air || p.state === 'dunk') ? 'wow' : 'smile';
+    const mood = celebrate ? 'happy' : (air || p.state === 'dunk' || p.duckT > 0) ? 'wow' : 'smile';
 
     ctx.save(); ctx.scale(f, 1);
     // back leg + arm

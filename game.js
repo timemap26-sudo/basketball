@@ -46,7 +46,7 @@
     { name: '困難', oppSkill: 0.86, steal: 0.4, block: 0.75, lag: 6.0 },
   ];
   const QUARTER_OPTS = [1, 2, 3, 5];
-  // three-point make rate for the human teams' shooters (null = normal, timing-based)
+  // make rate for the human teams' shooters from every distance (null = normal, timing-based)
   const THREE_OPTS = [null, 0.4, 0.6, 0.8, 1];
   const DUNKS = [
     { en: 'SLAM DUNK!', zh: '暴力灌籃' },
@@ -563,7 +563,14 @@
   // =====================================================================
   // Actions: shoot, dunk, pass, steal, jump
   // =====================================================================
-  const qFromT = (t) => clamp(1 - Math.max(0, Math.abs(t - APEX) - 0.035) / 0.2, 0, 1);
+  // half-width (seconds) of the meter's green zone: wide under the rim, narrower the farther out
+  const GREEN_AI = 0.035;
+  function greenHalf(p) {
+    const hp = HOOPS[attackHoop(p.team)];
+    const d = hyp(hp.x - p.x, hp.z - p.z);
+    return clamp(0.07 - 0.0035 * d, 0.018, 0.06);
+  }
+  const qFromT = (t, g = GREEN_AI) => clamp(1 - Math.max(0, Math.abs(t - APEX) - g) / 0.2, 0, 1);
 
   function reactDefenders(shooter, range, isDunk) {
     for (const o of teams[1 - shooter.team]) {
@@ -610,11 +617,13 @@
     const deep = Math.max(0, d - 7.4);
     const sigma = (0.022 + 0.0058 * d + 0.016 * deep ** 1.35) * (1 + 3.0 * (1 - q)) * (1 + 0.8 * contest) * (three ? 0.8 : 1);
     let tx = hp.x + gauss() * sigma, tz = hp.z + gauss() * sigma;
-    // custom three-point rate: a make is aimed dead centre and can't be blocked, a miss is aimed at the rim
-    // custom rate for your team: applies to the 3-point zone, and at 100% to every line out to 10 points
+    // a human release inside the green zone always goes in, from any distance, and can't be blocked;
+    // the custom make rate for your team applies to every distance (2 points out to 10 points).
+    // A sure make is aimed dead centre, a custom-rate miss is aimed at the rim
+    const green = p.userShot && q >= 0.999;
     const opt = !game.demo && !cpuTeam(p.team) ? THREE_OPTS[game.threeIdx] : null;
-    const rate = opt != null && (pts === 3 || (opt === 1 && pts >= 3)) ? opt : null;
-    const sure = rate != null && Math.random() < rate;
+    const rate = green ? null : opt;
+    const sure = green || (rate != null && Math.random() < rate);
     if (sure) { tx = hp.x; tz = hp.z; }
     else if (rate != null) {
       const a = Math.random() * Math.PI * 2, off = RIM_R + rand(0.08, 0.2);
@@ -629,7 +638,7 @@
     ball.ignore = p; ball.ignoreT = 0.5; ball.lastTeam = p.team; ball.touchedRim = false; ball.pass = null;
     p.state = 'post'; p.follow = 0.6;
     if (isHuman(p)) {
-      const label = q >= 0.999 ? ['完美出手！', '#5dff7a'] : q > 0.65 ? ['不錯', '#c7ff7a']
+      const label = q >= 0.999 ? ['完美出手！必進！', '#5dff7a'] : q > 0.65 ? ['不錯', '#c7ff7a']
         : p.stateT < APEX ? ['太早', '#ffb14a'] : ['太晚', '#ffb14a'];
       floatText(label[0], p.x, p.y + p.height + 0.7, p.z, label[1], 22);
     }
@@ -637,8 +646,9 @@
     if (!sure) for (const o of teams[1 - p.team]) {
       const dd = hyp(o.x - p.x, o.z - p.z);
       const dot = ((o.x - p.x) * (hp.x - p.x) + (o.z - p.z) * (hp.z - p.z)) / ((dd || 1) * (d || 1));
-      if (dd < 1.05 && o.y > 0.2 && dot > -0.3 && reachOf(o) >= ry - 0.15) {
-        const chance = isHuman(o) ? 0.7 : 0.55;
+      const me = isHuman(o);
+      if (dd < (me ? 1.6 : 1.05) && o.y > 0.2 && dot > (me ? -0.6 : -0.3) && reachOf(o) >= ry - (me ? 0.45 : 0.15)) {
+        const chance = me ? 0.92 : 0.55;
         if (Math.random() < chance) { blockBall(o, hp); break; }
       }
     }
@@ -712,8 +722,8 @@
       if (!D.blockChecked && s > SLAM - 0.25) {
         D.blockChecked = true;
         for (const o of teams[1 - p.team]) {
-          if (hyp(o.x - p.x, o.z - p.z) < 1.25 && o.y > 0.3) {
-            const chance = isHuman(o) ? 0.6 : game.demo ? 0.3 : cpuTeam(o.team) ? 0.25 + 0.25 * game.diff : 0.35;
+          if (hyp(o.x - p.x, o.z - p.z) < (isHuman(o) ? 1.7 : 1.25) && o.y > (isHuman(o) ? 0.15 : 0.3)) {
+            const chance = isHuman(o) ? 0.85 : game.demo ? 0.3 : cpuTeam(o.team) ? 0.25 + 0.25 * game.diff : 0.35;
             if (Math.random() < chance) {
               looseBall();
               ball.x = p.x; ball.y = p.y + p.height * 1.15; ball.z = p.z;
@@ -850,13 +860,14 @@
 
   function trySteal(p) {
     if (p.stealCD > 0 || p.y > 0 || p.state !== 'idle') return;
-    p.stealCD = 0.75; p.reachT = 0.25;
+    const me = isHuman(p);
+    p.stealCD = me ? 0.45 : 0.75; p.reachT = 0.25;
     const h = ball.holder;
     if (!h || h.team === p.team || h.state !== 'idle' || h.crossT > 0) return;
     const d = hyp(h.x - p.x, h.z - p.z);
-    if (d > 1.3) return;
+    if (d > (me ? 1.9 : 1.3)) return;
     p.facing = Math.sign(h.x - p.x) || p.facing;
-    const ch = isHuman(p) ? 0.36 : 0.3;
+    const ch = me ? 0.62 : 0.3;
     if (Math.random() < ch) {
       looseBall();
       ball.x = h.x + (p.x - h.x) * 0.4; ball.z = h.z + (p.z - h.z) * 0.4; ball.y = 0.8;
@@ -1159,14 +1170,16 @@
       if (ball.ignore === p && ball.ignoreT > 0) continue;
       if (ball.shot && ball.shot.sure && !ball.shot.scored) continue; // a sure three can't be touched in flight
       const hd = hyp(ball.x - p.x, ball.z - p.z);
-      let r = 0.58;
+      const me = isHuman(p);
+      // the player you control grabs rebounds and loose balls from farther away and higher up
+      let r = me ? 1.05 : 0.58, reach = reachOf(p) + (me ? 0.4 : 0);
       if (ball.pass) {
-        if (ball.pass.to === p) r = 0.95;
-        else if (p.team !== ball.pass.from.team && (isHuman(p) || ball.pass.risky)) r = 0.45;
+        if (ball.pass.to === p) { r = 0.95; reach = reachOf(p); }
+        else if (p.team !== ball.pass.from.team && (me || ball.pass.risky)) r = me ? 0.75 : 0.45;
         else continue;
       }
-      else if (!ball.pass && !ball.shot && ball.y < 1.2) r = 0.7;
-      if (hd > r || ball.y > reachOf(p)) continue;
+      else if (!ball.pass && !ball.shot && ball.y < 1.2) r = me ? 1.2 : 0.7;
+      if (hd > r || ball.y > reach) continue;
       if (ball.shot && !ball.shot.scored) {
         if (ball.vy > 0 && p.team !== ball.shot.team && p.y > 0.1) {
           blockBall(p, HOOPS[ball.shot.hoop]);
@@ -1243,7 +1256,7 @@
 
     if (p.state === 'shoot' && ball.holder === p) {
       const autoT = p.userShot ? SHOT_MAX_T : p.releaseAt;
-      if (p.stateT >= autoT) releaseShot(p, qFromT(p.stateT));
+      if (p.stateT >= autoT) releaseShot(p, qFromT(p.stateT, p.userShot ? greenHalf(p) : GREEN_AI));
     }
 
     // facing
@@ -1535,7 +1548,7 @@
       // an online player's release is judged by how long they held the key on their own machine
       const held = inp === remoteInput && inp.held != null ? inp.held : p.stateT;
       if (inp === remoteInput) inp.held = null;
-      if (hasBall && p.state === 'shoot') releaseShot(p, qFromT(held));
+      if (hasBall && p.state === 'shoot') releaseShot(p, qFromT(held, greenHalf(p)));
     }
     // X: pass with the ball, otherwise switch to the man nearest the ball
     const ownBall = ball.holder && ball.holder.team === t;
@@ -2710,7 +2723,7 @@
     const P = proj(p.x, p.y + p.height * 0.9, p.z);
     const x = P.x + 34, y = P.y - 60, w = 12, h = 90;
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; rrect(x - 3, y - 3, w + 6, h + 6, 5); ctx.fill();
-    const zc = APEX / SHOT_MAX_T, zh = 0.035 / SHOT_MAX_T;
+    const zc = APEX / SHOT_MAX_T, zh = greenHalf(p) / SHOT_MAX_T;
     ctx.fillStyle = 'rgba(93,255,122,0.85)';
     ctx.fillRect(x, y + h * (1 - zc - zh), w, h * zh * 2);
     ctx.fillStyle = 'rgba(199,255,122,0.35)';
@@ -2932,7 +2945,7 @@
     ctx.fillText('每節長度', VW / 2, y + 222);
     QUARTER_OPTS.forEach((m, i) => button(`${m} 分鐘`, VW / 2 - 230 + i * 118, y + 238, 106, 40, game.qIdx === i, () => { game.qIdx = i; }));
     ctx.font = font(16, 700); ctx.fillStyle = '#e8ecf5';
-    ctx.fillText('三分命中率（100% = 3～10 分在哪投都進）', VW / 2, y + 304);
+    ctx.fillText('全場命中率（所有距離適用，100% = 在哪投都進）', VW / 2, y + 304);
     THREE_OPTS.forEach((r, i) => button(r == null ? '預設' : `${Math.round(r * 100)}%`, VW / 2 - 276 + i * 112, y + 320, 100, 40,
       game.threeIdx === i, () => { game.threeIdx = i; }));
     button('開始比賽（對電腦）', VW / 2 - 150, y + 382, 300, 54, true, startGame);

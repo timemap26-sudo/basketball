@@ -759,22 +759,43 @@
   function passTo(p, r) {
     if (ball.holder !== p || !r || p.state !== 'idle') return;
     const sx = p.x + p.facing * 0.3, sy = 1.35, sz = p.z;
+    // long passes are zipped harder so they spend less time in the air
     let t = 0.3;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const tx = r.x + r.vx * t, tz = r.z + r.vz * t;
       const d = hyp(tx - sx, tz - sz);
-      t = Math.max(0.22, d / (d > 13 ? 15 : 13.5));
+      t = Math.max(0.22, d / passSpeed(d));
     }
     const tx = clamp(r.x + r.vx * t, 0.3, COURT_L - 0.3), tz = clamp(r.z + r.vz * t, 0.3, COURT_W - 0.3);
     ball.holder = null; ball.state = 'free';
     ball.x = sx; ball.y = sy; ball.z = sz;
     ball.vx = (tx - sx) / t; ball.vz = (tz - sz) / t; ball.vy = (1.3 - sy + 0.5 * G * t * t) / t;
     // most passes slip past a defender's fingertips; only some can be picked off by the AI
-    ball.pass = { from: p, to: r, risky: Math.random() < 0.35 }; ball.shot = null;
+    // (a human team's passes far less often, and long ones are lobbed over the defence)
+    const human = !game.demo && !cpuTeam(p.team);
+    const d = hyp(tx - sx, tz - sz);
+    const risk = human ? (d > 9 ? 0.06 : 0.12) : 0.35;
+    ball.pass = { from: p, to: r, risky: Math.random() < risk, human }; ball.shot = null;
     ball.ignore = p; ball.ignoreT = 0.35; ball.lastTeam = p.team;
     p.facing = Math.sign(tx - p.x) || p.facing;
     p.follow = 0.25;
     sfx.pass();
+  }
+
+  const passSpeed = (d) => clamp(13.5 + (d - 9) * 0.55, 13.5, 21);
+  // a pass in flight bends toward where its receiver actually is, so it arrives in their hands
+  // even if they changed direction after it was thrown (most of all on long passes)
+  function steerPass(dt) {
+    const P = ball.pass;
+    if (!P || P.alley || ball.state !== 'free' || !P.to) return;
+    const r = P.to, hc = 1.3;
+    if (ball.y <= hc && ball.vy < 0) return;
+    const tl = (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * G * (ball.y - hc)))) / G;
+    if (tl < 0.04) return;
+    const tx = clamp(r.x + r.vx * tl * 0.5, 0.3, COURT_L - 0.3), tz = clamp(r.z + r.vz * tl * 0.5, 0.3, COURT_W - 0.3);
+    const wx = (tx - ball.x) / tl, wz = (tz - ball.z) / tl;
+    const k = Math.min(1, dt * (P.human ? 9 : 5));
+    ball.vx += (wx - ball.vx) * k; ball.vz += (wz - ball.vz) * k;
   }
 
   // R: alley-oop — lob the ball just above the rim; the teammate nearest the basket runs in, jumps, catches and slams
@@ -1151,6 +1172,7 @@
       }
       return;
     }
+    steerPass(dt);
     ballPhysics(dt);
     if (game.phase !== 'live') return;
     const out = ball.x < 0 || ball.x > COURT_L || ball.z < 0 || ball.z > COURT_W;
@@ -1174,8 +1196,8 @@
       // the player you control grabs rebounds and loose balls from farther away and higher up
       let r = me ? 1.05 : 0.58, reach = reachOf(p) + (me ? 0.4 : 0);
       if (ball.pass) {
-        if (ball.pass.to === p) { r = 0.95; reach = reachOf(p); }
-        else if (p.team !== ball.pass.from.team && (me || ball.pass.risky)) r = me ? 0.75 : 0.45;
+        if (ball.pass.to === p) { r = 1.35; reach = reachOf(p) + 0.35; }
+        else if (p.team !== ball.pass.from.team && (me || ball.pass.risky)) r = me && !ball.pass.human ? 0.75 : 0.42;
         else continue;
       }
       else if (!ball.pass && !ball.shot && ball.y < 1.2) r = me ? 1.2 : 0.7;

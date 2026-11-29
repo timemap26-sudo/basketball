@@ -1683,8 +1683,17 @@
     newGame(false);
     input.endFrame();
   }
+  // "end game" button in the top-right corner of the match screen (virtual canvas units)
+  const QUIT_BTN = { x: VW - 182, y: 12, w: 168, h: 46 };
+  function askQuit() {
+    sfx.click();
+    if (game.online || net.role) {
+      if (window.confirm('離開連線對戰，回主選單？')) leaveToMenu();
+    } else { game.mode = 'paused'; game.confirmQuit = true; }
+  }
   // pause menu: end this game early and go back to the main menu
   function quitToMenu() {
+    game.confirmQuit = false;
     for (const a of [...input.down]) input.release(a);
     input.sprintToggle = false;
     const sb = document.querySelector('[data-act=sprint]');
@@ -2216,6 +2225,10 @@
     const r = canvas.getBoundingClientRect();
     const dpr = canvas.width / r.width;
     const vx = ((e.clientX - r.left) * dpr - offX) / fit, vy = ((e.clientY - r.top) * dpr - offY) / fit;
+    const Q = QUIT_BTN, pad = 14; // a little extra room around the button for fingers
+    if (game.mode === 'play' && vx >= Q.x - pad && vx <= Q.x + Q.w + pad && vy >= Q.y - pad && vy <= Q.y + Q.h + pad) {
+      askQuit(); return;
+    }
     if (game.mode === 'menu') {
       for (const b of menuButtons) {
         if (vx >= b.x && vx <= b.x + b.w && vy >= b.y && vy <= b.y + b.h) { sfx.click(); b.fn(); return; }
@@ -2226,7 +2239,7 @@
       for (const b of menuButtons) {
         if (vx >= b.x && vx <= b.x + b.w && vy >= b.y && vy <= b.y + b.h) { sfx.click(); b.fn(); return; }
       }
-      game.mode = 'play';
+      game.mode = 'play'; game.confirmQuit = false;
     }
   });
 
@@ -2999,11 +3012,19 @@
     ctx.fillStyle = '#e8ecf5'; ctx.fillText(txt, VW / 2, VH - 19);
     ctx.globalAlpha = 1;
     ctx.textAlign = 'right';
-    if (sfx.muted) { ctx.fillStyle = '#ffb14a'; ctx.fillText('🔇 靜音', VW - 14, 20); }
+    if (sfx.muted) { ctx.fillStyle = '#ffb14a'; ctx.fillText('🔇 靜音', VW - 14, 74); }
     if (game.online) {
       ctx.fillStyle = '#5dff7a';
-      ctx.fillText(`● 連線對戰 · 你是${TEAMS[game.localTeam].name}隊 · Enter 聊天 · 🎤 語音`, VW - 14, sfx.muted ? 40 : 20);
+      ctx.fillText(`● 連線對戰 · 你是${TEAMS[game.localTeam].name}隊 · Enter 聊天 · 🎤 語音`, VW - 14, sfx.muted ? 94 : 74);
     }
+  }
+
+  function drawQuitButton() {
+    const { x, y, w, h } = QUIT_BTN;
+    ctx.fillStyle = 'rgba(8,10,20,0.8)'; rrect(x, y, w, h, 10); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,120,100,0.75)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = font(17, 800); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('✕ 結束比賽', x + w / 2, y + h / 2 + 1);
   }
 
   function panel(x, y, w, h) {
@@ -3059,8 +3080,17 @@
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, VW, VH);
     panel(VW / 2 - 220, 210, 440, 270);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const resume = () => { game.mode = 'play'; game.confirmQuit = false; };
+    if (game.confirmQuit) {
+      ctx.font = font(36, 900); ctx.fillStyle = '#fff'; ctx.fillText('結束比賽？', VW / 2, 262);
+      button('結束，回主選單', VW / 2 - 150, 304, 300, 54, true, quitToMenu);
+      button('繼續比賽', VW / 2 - 150, 370, 300, 54, false, resume);
+      ctx.font = font(14, 600); ctx.fillStyle = '#9fb0d0'; ctx.textAlign = 'center';
+      ctx.fillText(input.touch ? '這場比賽的比分不會保留' : 'Enter / Q 結束 · P / Esc 繼續比賽', VW / 2, 452);
+      return;
+    }
     ctx.font = font(44, 900); ctx.fillStyle = '#fff'; ctx.fillText('暫停', VW / 2, 262);
-    button('繼續比賽', VW / 2 - 150, 304, 300, 54, true, () => { game.mode = 'play'; });
+    button('繼續比賽', VW / 2 - 150, 304, 300, 54, true, resume);
     button('結束比賽，回主選單', VW / 2 - 150, 370, 300, 54, false, quitToMenu);
     ctx.font = font(14, 600); ctx.fillStyle = '#9fb0d0'; ctx.textAlign = 'center';
     ctx.fillText(input.touch ? '點按鈕選擇 · 再按 II 繼續' : 'P / Esc / Enter 繼續 · Q 結束比賽回主選單', VW / 2, 452);
@@ -3110,6 +3140,7 @@
     ctx.beginPath(); ctx.rect(0, 0, VW, VH); ctx.clip();
     drawWorld();
     if (game.mode !== 'menu') { drawScoreboard(); drawMinimap(); }
+    if (game.mode === 'play') drawQuitButton();
     drawBubbles();
     drawBanner();
     drawHints();
@@ -3133,10 +3164,12 @@
       if (input.hit('pause')) {
         if (!game.online) game.mode = 'paused';
         else if (window.confirm('離開連線對戰？')) leaveToMenu();
-      } else simulate(dt);
+      } else if (input.hit('quit')) askQuit();
+      else simulate(dt);
     } else if (game.mode === 'paused') {
       if (input.hit('quit')) { sfx.click(); quitToMenu(); }
-      else if (input.hit('pause') || input.hit('start')) game.mode = 'play';
+      else if (input.hit('start') && game.confirmQuit) { sfx.click(); quitToMenu(); }
+      else if (input.hit('pause') || input.hit('start')) { game.mode = 'play'; game.confirmQuit = false; }
     } else if (game.mode === 'over') {
       if (game.online && net.role === 'host') {
         if (input.hit('start')) startOnline('host');

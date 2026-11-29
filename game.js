@@ -47,6 +47,20 @@
         jersey: '#fdb927', trim: '#552583', shorts: '#fdb927', numC: '#552583' },
     ],
   ];
+  // all six stars; ROSTER above is the default split. `home` is the team whose uniform they wear
+  const STARS = [...ROSTER[0].map((r) => ({ ...r, home: 0 })), ...ROSTER[1].map((r) => ({ ...r, home: 1 }))];
+  const DEFAULT_PICK = [0, 1, 2]; // Iverson, Jordan, 姚明
+  // a star playing for the other team wears that team's kit
+  const TEAM_KIT = [
+    { jersey: '#ce1141', trim: '#ffffff', shorts: '#ce1141', numC: '#ffffff' },
+    { jersey: '#fdb927', trim: '#552583', shorts: '#fdb927', numC: '#552583' },
+  ];
+  // your 3 picks become 烈焰 (team 0), the other 3 浪潮; each side is ordered guard → big man by height
+  function rosterFor(pick) {
+    const t0 = pick.map((i) => STARS[i]), t1 = STARS.filter((_, i) => !pick.includes(i));
+    return [t0, t1].map((list, team) => [...list].sort((a, b) => a.height - b.height)
+      .map((st) => (st.home === team ? st : { ...st, ...TEAM_KIT[team] })));
+  }
   const DIFFS = [
     { name: '簡單', oppSkill: 0.5, steal: 0.12, block: 0.3, lag: 2.6 },
     { name: '普通', oppSkill: 0.7, steal: 0.24, block: 0.55, lag: 4.0 },
@@ -412,6 +426,7 @@
   // =====================================================================
   const game = {
     mode: 'menu', // menu | play | paused | over
+    picking: false, pick: [...DEFAULT_PICK], pickCur: 0, pickMsgT: 0, // team selection screen (inside the menu)
     demo: true,
     diff: 1, qIdx: 1, quarterLen: 120, threeIdx: 0,
     score: [0, 0], quarter: 1, clock: 120, shotClock: 24,
@@ -437,8 +452,8 @@
     lastTeam: -1, ignore: null, ignoreT: 0, touchedRim: false, dribbleN: 0,
   };
 
-  function makePlayer(team, idx) {
-    const r = ROSTER[team][idx];
+  function makePlayer(team, idx, roster = ROSTER) {
+    const r = roster[team][idx];
     return {
       team, idx, ...r,
       // lighter players are quicker; heavier ones are built wider
@@ -479,7 +494,9 @@
     game.playTime = 0;
     game.winner = -1;
     players = [];
-    for (let t = 0; t < 2; t++) for (let i = 0; i < 3; i++) players.push(makePlayer(t, i));
+    // the menu demo and online games use the default teams (both sides of a connection must agree)
+    const roster = rosterFor(demo || game.online ? DEFAULT_PICK : game.pick);
+    for (let t = 0; t < 2; t++) for (let i = 0; i < 3; i++) players.push(makePlayer(t, i, roster));
     teams = [players.filter((p) => p.team === 0), players.filter((p) => p.team === 1)];
     for (let t = 0; t < 2; t++) ctrl[t] = game.humans[t] ? teams[t][2] : null;
     setupJumpBall();
@@ -1671,15 +1688,32 @@
   // Menu
   // =====================================================================
   const menuButtons = [];
+  function openPick() { game.picking = true; game.pickCur = 0; game.pickMsgT = 0; }
+  function togglePick(i) {
+    const k = game.pick.indexOf(i);
+    if (k >= 0) game.pick.splice(k, 1);
+    else if (game.pick.length < 3) game.pick.push(i);
+    else { game.pickMsgT = 2; return; } // already three: un-pick one first
+    sfx.click();
+  }
+  function pickInput() {
+    if (input.hit('left')) { game.pickCur = (game.pickCur + 5) % 6; sfx.click(); }
+    if (input.hit('right')) { game.pickCur = (game.pickCur + 1) % 6; sfx.click(); }
+    if ((input.hit('shoot') && !input.touch) || input.hit('cross')) togglePick(game.pickCur);
+    if (input.hit('pause')) { game.picking = false; sfx.click(); }
+    else if (input.hit('start') && game.pick.length === 3) { sfx.click(); startGame(); }
+  }
   function menuInput() {
     if (lobbyOpen()) return;
+    if (game.picking) return pickInput();
     if (input.hit('left')) { game.diff = (game.diff + 2) % 3; sfx.click(); }
     if (input.hit('right')) { game.diff = (game.diff + 1) % 3; sfx.click(); }
     if (input.hit('up')) { game.qIdx = (game.qIdx + 1) % QUARTER_OPTS.length; sfx.click(); }
     if (input.hit('down')) { game.qIdx = (game.qIdx + QUARTER_OPTS.length - 1) % QUARTER_OPTS.length; sfx.click(); }
-    if (input.hit('start') || (input.hit('shoot') && !input.touch)) { sfx.click(); startGame(); }
+    if (input.hit('start') || (input.hit('shoot') && !input.touch)) { sfx.click(); openPick(); }
   }
   function startGame() {
+    game.picking = false;
     newGame(false);
     input.endFrame();
   }
@@ -3062,7 +3096,7 @@
     ctx.fillText('全場命中率（所有距離適用，100% = 在哪投都進）', VW / 2, y + 304);
     THREE_OPTS.forEach((r, i) => button(r == null ? '預設' : `${Math.round(r * 100)}%`, VW / 2 - 276 + i * 112, y + 320, 100, 40,
       game.threeIdx === i, () => { game.threeIdx = i; }));
-    button('開始比賽（對電腦）', VW / 2 - 150, y + 382, 300, 54, true, startGame);
+    button('開始比賽（對電腦）', VW / 2 - 150, y + 382, 300, 54, true, openPick);
     ctx.font = font(15, 700); ctx.fillStyle = '#e8ecf5';
     ctx.fillText('連線對戰（和朋友 1 對 1）', VW / 2, y + 460);
     button('建立房間', VW / 2 - 150, y + 476, 142, 44, false, hostRoom);
@@ -3073,6 +3107,78 @@
       ? ['左側搖桿移動（推到底自動衝刺）· 投籃鍵：按住放開投籃，籃下灌籃，防守時抄截', '跳躍鍵：籃板 / 蓋帽 · 傳球鍵：傳球 / 換人 · 晃人鍵 · 接力鍵：空中接力 · 花式鍵：花式灌籃（開衝刺可從三分線起飛）· 衝刺鍵點一下開關']
       : ['方向鍵 移動 · A/Shift 衝刺 · W 跳（搶籃板 / 蓋火鍋）', 'D 投籃（按住，綠區放開）/ 灌籃 · S 花式灌籃 / 防守抄截 · A+S 三分線起飛灌籃 · X 傳球/換人 · R 空中接力 · 空白 晃人 · Enter 開始'];
     lines.forEach((l, i) => ctx.fillText(l, VW / 2, y + 540 + i * 20));
+  }
+
+  // a star's head and shoulders for the team selection cards (drawn in metre-like units)
+  function drawPortrait(st, team, cx, cy, k) {
+    const kit = st.home === team ? st : { ...st, ...TEAM_KIT[team] };
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
+    const W = clamp(Math.sqrt(st.kg / (st.height * st.height) / 24), 0.94, 1.18);
+    // shoulders / tank top
+    ctx.beginPath();
+    ctx.moveTo(-0.42 * W, 0.62); ctx.quadraticCurveTo(-0.44 * W, 0.12, -0.22 * W, 0.1);
+    ctx.lineTo(0.22 * W, 0.1); ctx.quadraticCurveTo(0.44 * W, 0.12, 0.42 * W, 0.62); ctx.closePath();
+    blob(st.skin);
+    ctx.beginPath();
+    ctx.moveTo(-0.3 * W, 0.62); ctx.lineTo(-0.26 * W, 0.16); ctx.quadraticCurveTo(0, 0.32, 0.26 * W, 0.16); ctx.lineTo(0.3 * W, 0.62); ctx.closePath();
+    blob(kit.jersey);
+    ctx.strokeStyle = kit.trim; ctx.lineWidth = 0.035;
+    ctx.beginPath(); ctx.moveTo(-0.26 * W, 0.17); ctx.quadraticCurveTo(0, 0.33, 0.26 * W, 0.17); ctx.stroke();
+    ctx.fillStyle = kit.numC; ctx.font = `900 0.2px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(st.num), 0, 0.47);
+    // head
+    const p = { ...st, blinkPh: 1 }, r = 0.3, hy = -0.22;
+    hairBack(p, 0, hy, r);
+    circ(0, hy, r); blob(st.skin);
+    circ(-r * 0.72, hy + r * 0.12, r * 0.2); blob(st.skin);
+    hairFront(p, 0, hy, r);
+    drawFace(p, 0, hy, r, 'smile');
+    ctx.restore();
+  }
+
+  function drawPick() {
+    menuButtons.length = 0;
+    const W = 900, H = 590, x = VW / 2 - W / 2, y = 60;
+    panel(x, y, W, H);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = font(40, 900); ctx.fillStyle = '#ffd54a'; ctx.fillText('選球員組隊', VW / 2, y + 44);
+    ctx.font = font(16, 700); ctx.fillStyle = '#c9d4ea';
+    ctx.fillText(`點選 3 位球員組成你的隊伍（${TEAMS[0].name}隊），沒選到的 3 位是對手（${TEAMS[1].name}隊）`, VW / 2, y + 84);
+    const cw = 132, ch = 262, gap = 12, cx0 = VW / 2 - (6 * cw + 5 * gap) / 2, cy = y + 108;
+    STARS.forEach((st, i) => {
+      const mine = game.pick.includes(i), team = mine ? 0 : 1, T = TEAMS[team];
+      const bx = cx0 + i * (cw + gap);
+      ctx.fillStyle = '#121830'; rrect(bx, cy, cw, ch, 12); ctx.fill();
+      ctx.fillStyle = mine ? 'rgba(232,69,44,0.22)' : 'rgba(107,63,192,0.18)'; ctx.fill();
+      ctx.strokeStyle = mine ? T.color : 'rgba(160,130,230,0.55)'; ctx.lineWidth = mine ? 4 : 2; ctx.stroke();
+      if (!input.touch && game.pickCur === i) { ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 3; rrect(bx - 5, cy - 5, cw + 10, ch + 10, 15); ctx.stroke(); }
+      ctx.save(); rrect(bx + 6, cy + 6, cw - 12, 132, 9); ctx.clip();
+      ctx.fillStyle = '#1e2747'; ctx.fillRect(bx, cy, cw, 140);
+      drawPortrait(st, team, bx + cw / 2, cy + 82, 92);
+      ctx.restore();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = font(18, 900); ctx.fillStyle = '#fff'; ctx.fillText(st.name, bx + cw / 2, cy + 160);
+      ctx.font = font(14, 700); ctx.fillStyle = '#c9d4ea'; ctx.fillText(`#${st.num}`, bx + cw / 2, cy + 182);
+      ctx.fillText(`${Math.round(st.height * 100)} cm · ${st.kg} kg`, bx + cw / 2, cy + 202);
+      ctx.fillStyle = mine ? T.color : '#6b3fc0'; rrect(bx + 14, cy + 220, cw - 28, 28, 14); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = font(14, 800);
+      ctx.fillText(mine ? '✓ 你的隊伍' : '對手', bx + cw / 2, cy + 234);
+      menuButtons.push({ x: bx, y: cy, w: cw, h: ch, fn: () => { game.pickCur = i; togglePick(i); } });
+    });
+    const names = (team) => rosterFor(game.pick.length === 3 ? game.pick : game.pick)[team].map((r) => r.name).join('、');
+    ctx.font = font(16, 800); ctx.textAlign = 'center';
+    ctx.fillStyle = TEAMS[0].light; ctx.fillText(`${TEAMS[0].name}隊（你）：${game.pick.length ? names(0) : '—'}　(${game.pick.length}/3)`, VW / 2, y + 400);
+    ctx.fillStyle = TEAMS[1].light; ctx.fillText(`${TEAMS[1].name}隊（對手）：${names(1)}`, VW / 2, y + 428);
+    if (game.pickMsgT > 0) {
+      game.pickMsgT -= 1 / 60;
+      ctx.font = font(15, 700); ctx.fillStyle = '#ffb14a'; ctx.fillText('已經選了 3 位：先點一位取消，再選別人', VW / 2, y + 456);
+    }
+    const ready = game.pick.length === 3;
+    button(ready ? '開始比賽' : `再選 ${3 - game.pick.length} 位`, VW / 2 - 150, y + 474, 300, 54, ready, () => { if (ready) startGame(); });
+    button('預設隊伍', VW / 2 - 330, y + 480, 160, 44, false, () => { game.pick = [...DEFAULT_PICK]; });
+    button('返回', VW / 2 + 170, y + 480, 160, 44, false, () => { game.picking = false; });
+    ctx.font = font(13, 600); ctx.fillStyle = '#9fb0d0';
+    ctx.fillText(input.touch ? '點球員卡片加入或取消' : '← → 選球員 · D / 空白 加入或取消 · Enter 開始 · Esc 返回', VW / 2, y + 560);
   }
 
   function drawPause() {
@@ -3144,7 +3250,10 @@
     drawBubbles();
     drawBanner();
     drawHints();
-    if (game.mode === 'menu') drawMenu();
+    if (game.mode === 'menu') { if (game.picking) drawPick(); else drawMenu(); }
+    // the touch stick and buttons only get in the way of the menu screens
+    const inMenu = game.mode === 'menu' && net.role !== 'guest';
+    if (touchEl.classList.contains('menu') !== inMenu) touchEl.classList.toggle('menu', inMenu);
     else if (game.mode === 'paused') drawPause();
     else if (game.mode === 'over') drawGameOver();
     ctx.restore();

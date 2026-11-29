@@ -31,6 +31,9 @@ jobs:
         run: |
           mkdir -p _site
           cp -r index.html game.js vendor _site/
+          # version the script URL so browsers load the new game.js right after each deploy
+          sed -i "s|src=\"game.js\"|src=\"game.js?v=${GITHUB_SHA::8}\"|" _site/index.html
+          grep -q "game.js?v=" _site/index.html
           touch _site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3

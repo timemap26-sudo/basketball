@@ -3328,11 +3328,13 @@
 
     // box score: one table per team, a row per player plus the team total
     const pct = (m, a) => `${m}/${a}`;
+    const rate = (m, a) => (a ? `${Math.round((m / a) * 100)}%` : '—'); // shooting percentage
     const cols = [
-      ['得分', (s) => `${s.pts}`], ['投籃', (s) => pct(s.fgm, s.fga)], ['3分以上', (s) => pct(s.tpm, s.tpa)],
+      ['得分', (s) => `${s.pts}`], ['投籃', (s) => pct(s.fgm, s.fga)], ['命中率', (s) => rate(s.fgm, s.fga)],
+      ['3分以上', (s) => pct(s.tpm, s.tpa)], ['3分命中率', (s) => rate(s.tpm, s.tpa)],
       ['籃板', (s) => `${s.reb}`], ['助攻', (s) => `${s.ast}`], ['抄截', (s) => `${s.stl}`], ['火鍋', (s) => `${s.blk}`], ['灌籃', (s) => `${s.dunks}`],
     ];
-    const nameX = x + 40, colX0 = x + 330, colW = 92;
+    const nameX = x + 40, colX0 = x + 300, colW = 76;
     const all = players.map((p) => ({ p, s: ps(p) }));
     // MVP: most points, then rebounds + assists + steals + blocks
     const val = (e) => e.s.pts * 10 + e.s.reb + e.s.ast + e.s.stl + e.s.blk;

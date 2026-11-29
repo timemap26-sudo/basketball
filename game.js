@@ -474,6 +474,15 @@
   const reachOf = (p) => p.height * 1.22 + p.y + (p.y > 0.05 ? 0.15 : 0);
   // the hard CPU also goes for long bombs, alley-oops and long take-off dunks
   const hardCpu = (p) => !game.demo && cpuTeam(p.team) && game.diff === 2;
+  // how hard a team has to chase the score: 0 = not behind, 3 = way behind or running out of time
+  function chaseLevel(team) {
+    const behind = game.score[1 - team] - game.score[team];
+    if (behind <= 0) return 0;
+    const last = game.quarter >= 4, t = game.clock;
+    if (behind >= 12 || (last && t < 40 && behind >= 4) || (last && t < 15)) return 3;
+    if (behind >= 7 || (last && t < 75 && behind >= 3)) return 2;
+    return behind >= 3 || last ? 1 : 0;
+  }
   const skillOf = (p) => (game.demo ? 0.74 : cpuTeam(p.team) ? DIFFS[game.diff].oppSkill : 0.76);
 
   // per-player box score, indexed like `players`
@@ -563,11 +572,17 @@
     p.plan = Math.random() < (p.idx === 2 ? 0.25 : 0.55) ? 'three' : 'drive'; p.planT = 0; p.aiT = rand(0.1, 0.3);
     // a hard CPU picks a highlight play for the trip: a 4- to 10-point bomb, a long take-off dunk or an alley-oop
     p.special = null;
+    p.chase = 0;
     if (hardCpu(p)) {
+      // trailing, it goes for the big shots: more bombs, from farther out, and half-court 10s when desperate
+      const ch = chaseLevel(p.team), deepP = [0.3, 0.5, 0.65, 0.8][ch];
       const r = Math.random() * (newPoss ? 1 : 2); // a catch from a teammate is less likely to start a new one
-      if (r < 0.3 && p.idx !== 2) { p.plan = 'deep'; p.deepR = rand(8.0, 11.2); }
-      else if (r < 0.5) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
-      else if (r < 0.65) p.special = 'alley';
+      if (r < deepP && (p.idx !== 2 || ch >= 2)) {
+        p.plan = 'deep'; p.chase = ch;
+        p.deepR = ch >= 3 ? rand(12.9, 13.8) : ch >= 2 ? rand(9.6, 11.6) : ch >= 1 ? rand(8.8, 11.4) : rand(8.0, 11.2);
+      }
+      else if (r < deepP + 0.2) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
+      else if (r < deepP + 0.35) p.special = 'alley';
     }
     if (game.humans[p.team]) ctrl[p.team] = p;
     return wasShot;
@@ -1530,7 +1545,7 @@
       }
     }
     if (p.plan === 'three' && p.planT > 3.5) p.plan = 'drive';
-    if (p.plan === 'deep' && p.planT > 5) p.plan = 'drive';
+    if (p.plan === 'deep' && p.planT > (p.chase ? 7 : 5)) p.plan = 'drive';
     const hard = hardCpu(p);
 
     if (p.lockT <= 0 && p.aiT <= 0 && p.y === 0 && p.state === 'idle' && game.phase === 'live') {
@@ -1546,7 +1561,12 @@
           if (mate && hyp(mate.x - hp.x, mate.z - hp.z) < 8 && mate.state === 'idle') { p.special = null; if (alleyOop(p)) return; }
         }
         // 4- to 10-point bombs: from the deep spot, or now and then when open
-        if (d > 7.55 && d < 16 && (p.plan === 'deep' ? d < (p.deepR || 9) + 0.7 && Math.random() < 0.55 : no.d > 1.2 && Math.random() < (d < 12.3 ? 0.07 : 0.02))) return aiShoot(p);
+        if (p.plan === 'deep' && d > 7.55 && d < 16 && d < (p.deepR || 9) + 0.7 &&
+            (p.deepR < 12.4 || shotPoints(p.x, p.z, attackHoop(p.team)) === 10) && Math.random() < 0.55) {
+          if (p.chase) floatText(p.chase >= 3 ? '追分！10 分！' : '追分！', p.x, p.height + 1.0, p.z, '#ff8a5c', 22);
+          return aiShoot(p);
+        }
+        if (p.plan !== 'deep' && d > 7.55 && d < 16 && no.d > 1.2 && Math.random() < (d < 12.3 ? 0.07 : 0.02)) return aiShoot(p);
       }
       if (front && d > 4 && d < 13 && no.d > 2.2 && Math.random() < 0.04) return startDunk(p, FANCY_DUNKS);
       if (d > 7.55 && d < 11.6 && no.d > 2.6 && Math.random() < 0.05) return aiShoot(p);
@@ -1562,7 +1582,8 @@
     // movement
     let tx, tz, sprint = d > 11;
     if (p.plan === 'deep' && d > 7.2) {
-      const ang = clamp(Math.atan2(p.z - hp.z, (p.x - hp.x) * hp.dir), -1.0, 1.0), R = p.deepR || 9;
+      const R = p.deepR || 9, lim = R > 12.4 ? Math.acos(Math.min(1, 12.7 / R)) : 1.0; // a 10-point spot must be past half court
+      const ang = clamp(Math.atan2(p.z - hp.z, (p.x - hp.x) * hp.dir), -lim, lim);
       tx = hp.x + hp.dir * Math.cos(ang) * R; tz = hp.z + Math.sin(ang) * R;
     } else if (p.plan === 'three' && d > 6.0) {
       const ang = clamp(Math.atan2(p.z - hp.z, (p.x - hp.x) * hp.dir), -1.3, 1.3);

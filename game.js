@@ -489,6 +489,11 @@
   const newPlayerStats = () => Array.from({ length: 6 }, () => ({ pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, reb: 0, ast: 0, stl: 0, blk: 0, dunks: 0 }));
   const NO_STATS = newPlayerStats()[0];
   const ps = (p) => (game.pstats && game.pstats[players.indexOf(p)]) || NO_STATS;
+  function logShot(p, pts, dunk) {
+    const rec = { t: p.team, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10, pts, d: dunk ? 1 : 0, m: 0 };
+    if (game.shots && !game.demo) game.shots.push(rec);
+    return rec;
+  }
   function newStats() {
     const t = () => ({ fgm: 0, fga: 0, tpm: 0, tpa: 0, dunks: 0, blocks: 0, steals: 0 });
     return [t(), t()];
@@ -511,6 +516,7 @@
     game.pendingEnd = false;
     game.stats = newStats();
     game.pstats = newPlayerStats();
+    game.shots = []; game.overTab = 0; // shot chart: where every shot / dunk was taken from, and whether it went in
     game.playTime = 0;
     game.winner = -1;
     players = [];
@@ -724,7 +730,7 @@
     ball.x = rx; ball.y = ry; ball.z = rz;
     ball.vx = (tx - rx) / t; ball.vz = (tz - rz) / t; ball.vy = (HOOP_Y - ry + 0.5 * G * t * t) / t;
     // released outside both zones: it rims out even if it bounces toward the hoop
-    ball.shot = { team: p.team, hoop: hi, points: pts, shooter: p, dunk: false, scored: false, sure, mustMiss: rate === 0 };
+    ball.shot = { team: p.team, hoop: hi, points: pts, shooter: p, dunk: false, scored: false, sure, mustMiss: rate === 0, rec: logShot(p, pts, false) };
     ball.ignore = p; ball.ignoreT = 0.5; ball.lastTeam = p.team; ball.touchedRim = false; ball.pass = null;
     p.state = 'post'; p.follow = 0.6;
     if (isHuman(p)) {
@@ -810,6 +816,7 @@
     p.dunk = {
       hp, hi, type, fx: p.x, fz: p.z, up, lift, arc, slam, dist: d, long: long > 0.5, tx, tz,
       slammed: false, blockChecked: !!pv, over: pv ? pv.o : null, // can't be blocked: he's ducking
+      rec: logShot(p, 2, true),
     };
     p.facing = -hp.dir;
     game.stats[p.team].fga++; ps(p).fga++;
@@ -872,7 +879,7 @@
     ball.holder = null; ball.state = 'free';
     ball.x = D.hp.x; ball.z = D.hp.z; ball.y = Math.max(ball.y, HOOP_Y + 0.13);
     ball.vx = 0; ball.vz = 0; ball.vy = -7.5;
-    ball.shot = { team: p.team, hoop: D.hi, points: 2, shooter: p, dunk: true, scored: false, type: D.type, dist: D.dist || 0, over: D.over ? D.over.name : null, alley: !!D.alley };
+    ball.shot = { team: p.team, hoop: D.hi, points: 2, shooter: p, dunk: true, scored: false, type: D.type, dist: D.dist || 0, over: D.over ? D.over.name : null, alley: !!D.alley, rec: D.rec };
     ball.ignore = p; ball.ignoreT = 1.0; ball.lastTeam = p.team; ball.pass = null;
     D.hp.shake = 1; game.shake = 0.4;
     sfx.dunk();
@@ -973,7 +980,7 @@
     p.dunk = {
       hp, hi, type: pick(FANCY_DUNKS), alley: true, p0: s0 / DUNK_SLAM, tx, tz, up, lift: clamp(p.y / sinS, 0.6, 1.7),
       fx: (p.x - tx * e) / (1 - e), fz: (p.z - tz * e) / (1 - e),
-      slammed: false, blockChecked: true,
+      slammed: false, blockChecked: true, rec: logShot(p, 2, true),
     };
     p.facing = -hp.dir;
     game.stats[p.team].fga++; ps(p).fga++;
@@ -1065,7 +1072,7 @@
     game.score[team] += pts;
     game.lastScoreTeam = team;
     const st = game.stats[team];
-    if (shot) { st.fgm++; if (pts >= 3) st.tpm++; if (shot.dunk) st.dunks++; shot.scored = true; }
+    if (shot) { st.fgm++; if (pts >= 3) st.tpm++; if (shot.dunk) st.dunks++; shot.scored = true; if (shot.rec) shot.rec.m = 1; }
     const sh = shot && shot.shooter;
     if (sh) {
       const s = ps(sh);
@@ -2055,6 +2062,7 @@
         game.possession, game.phase, r2(game.cheer), r2(game.shake), game.winner, game.lastScoreTeam],
       st: game.stats,
       ps: game.pstats,
+      sh: game.mode === 'over' ? game.shots : undefined,
       bid: game.bannerId,
       bn: game.banner ? { text: game.banner.text, sub: game.banner.sub, color: game.banner.color, t: r2(game.banner.t), dur: game.banner.dur } : null,
       tx: game.texts.map((t) => [t.text, r2(t.x), r2(t.y), r2(t.z), t.color, t.size, r2(t.t)]),
@@ -2077,6 +2085,7 @@
       game.lastScoreTeam = g[11] === 0 || g[11] === 1 ? g[11] : -1;
       if (m.st) game.stats = m.st;
       if (Array.isArray(m.ps)) game.pstats = m.ps;
+      if (Array.isArray(m.sh)) game.shots = m.sh;
       if (m.bid !== net.bannerId) { net.bannerId = m.bid; game.banner = m.bn; }
       game.texts = (m.tx || []).map((a) => ({ text: String(a[0]), x: a[1], y: a[2], z: a[3], color: a[4], size: a[5], t: a[6] }));
       (m.p || []).forEach((a, i) => {
@@ -2108,6 +2117,7 @@
   }
 
   function guestTick(dt) {
+    if (game.mode === 'over' && (input.hit('left') || input.hit('right'))) game.overTab = game.overTab ? 0 : 1;
     if (input.hit('pause') && (game.mode === 'over' || window.confirm('離開連線對戰？'))) { leaveToMenu(); return; }
     game.time += dt;
     if (game.mode === 'play') game.playTime += dt;
@@ -2377,6 +2387,9 @@
         if (vx >= b.x && vx <= b.x + b.w && vy >= b.y && vy <= b.y + b.h) { sfx.click(); b.fn(); return; }
       }
     } else if (game.mode === 'over') {
+      for (const b of menuButtons) { // the 球員數據 / 投籃位置 tabs
+        if (vx >= b.x && vx <= b.x + b.w && vy >= b.y && vy <= b.y + b.h) { sfx.click(); b.fn(); return; }
+      }
       if (!game.online && !net.role) newGame(true);
     } else if (game.mode === 'paused') {
       for (const b of menuButtons) {
@@ -3329,6 +3342,19 @@
     ctx.textAlign = 'right'; ctx.fillStyle = TEAMS[0].color; ctx.fillText(`${TEAMS[0].name}  ${game.score[0]}`, VW / 2 - 24, y + 92);
     ctx.textAlign = 'left'; ctx.fillStyle = TEAMS[1].color; ctx.fillText(`${game.score[1]}  ${TEAMS[1].name}`, VW / 2 + 24, y + 92);
 
+    // two pages: the box score and the shot chart
+    menuButtons.length = 0;
+    button('球員數據', x + 24, y + 20, 120, 38, game.overTab !== 1, () => { game.overTab = 0; });
+    button('投籃位置', x + 152, y + 20, 120, 38, game.overTab === 1, () => { game.overTab = 1; });
+    const foot = () => {
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = font(16, 600); ctx.fillStyle = '#ffd54a';
+      const back = !game.online ? '按 Enter / 點擊畫面 返回主選單'
+        : net.role === 'host' ? (input.touch ? '投籃鍵 再來一場 · II 離開' : '按 Enter 再來一場 · Esc 離開')
+          : (input.touch ? '等待主機開新局 · II 離開' : '等待主機開新局 · Esc 離開');
+      ctx.fillText(back + (input.touch ? '' : ' · ← → 切換數據 / 投籃位置'), VW / 2, y + H - 22);
+    };
+    if (game.overTab === 1) { drawShotChart(x + 30, y + 118, W - 60, H - 160); foot(); return; }
+
     // box score: one table per team, a row per player plus the team total
     const pct = (m, a) => `${m}/${a}`;
     const rate = (m, a) => (a ? `${Math.round((m / a) * 100)}%` : '—'); // shooting percentage
@@ -3378,11 +3404,73 @@
       cols.forEach(([, fn], c) => { ctx.font = font(16, 800); ctx.fillStyle = c === 0 ? T.light : '#c9d4ea'; ctx.fillText(fn(tot), colX0 + c * colW, ry); });
     }
 
-    ctx.textAlign = 'center'; ctx.font = font(16, 600); ctx.fillStyle = '#ffd54a';
-    const foot = !game.online ? '按 Enter / 點擊畫面 返回主選單'
-      : net.role === 'host' ? (input.touch ? '投籃鍵 再來一場 · II 離開' : '按 Enter 再來一場 · Esc 離開')
-        : (input.touch ? '等待主機開新局 · II 離開' : '等待主機開新局 · Esc 離開');
-    ctx.fillText(foot, VW / 2, y + H - 22);
+    foot();
+  }
+
+  // top-down court with every shot: ● made, ✕ missed, in the shooting team's colour
+  function drawShotChart(x0, y0, w, h) {
+    const shots = game.shots || [];
+    // team totals above the court; 浪潮 attacks the left basket, 烈焰 the right one
+    ctx.textBaseline = 'middle'; ctx.font = font(17, 800);
+    for (let t = 0; t < 2; t++) {
+      const mine = shots.filter((r) => r.t === t), made = mine.filter((r) => r.m).length;
+      const txt = `${TEAMS[t].name}隊 ${made}/${mine.length}（${mine.length ? Math.round(made / mine.length * 100) : 0}%）`;
+      ctx.fillStyle = TEAMS[t].light; ctx.textAlign = t === 1 ? 'left' : 'right';
+      ctx.fillText(t === 1 ? `◀ ${txt}` : `${txt} ▶`, t === 1 ? x0 : x0 + w, y0 + 10);
+    }
+    const top = y0 + 28, sc = Math.min(w / COURT_L, (h - 52) / COURT_W);
+    const cw = COURT_L * sc, chh = COURT_W * sc, cx = x0 + (w - cw) / 2, cy = top;
+    const X = (v) => cx + v * sc, Z = (v) => cy + v * sc;
+    ctx.save();
+    ctx.fillStyle = '#b77b42'; ctx.fillRect(cx, cy, cw, chh);
+    ctx.beginPath(); ctx.rect(cx, cy, cw, chh); ctx.clip();
+    // paint
+    ctx.fillStyle = TEAMS[1].paint; ctx.fillRect(X(0), Z(5.05), 5.8 * sc, 4.9 * sc);
+    ctx.fillStyle = TEAMS[0].paint; ctx.fillRect(X(COURT_L - 5.8), Z(5.05), 5.8 * sc, 4.9 * sc);
+    // the 4- to 9-point lines, faint
+    ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5;
+    for (const hp of HOOPS) for (const l of POINT_LINES) {
+      ctx.strokeStyle = l.color + '99';
+      ctx.beginPath(); ctx.arc(X(hp.x), Z(hp.z), l.r * sc, hp.dir > 0 ? -1.57 : 1.57, hp.dir > 0 ? 1.57 : 4.71); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    // court lines
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+    ctx.strokeRect(cx, cy, cw, chh);
+    ctx.strokeStyle = TEN_COLOR; ctx.beginPath(); ctx.moveTo(X(MID_X), cy); ctx.lineTo(X(MID_X), cy + chh); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(X(MID_X), Z(MID_Z), 1.8 * sc, 0, 6.283); ctx.stroke();
+    ctx.strokeRect(X(0), Z(5.05), 5.8 * sc, 4.9 * sc); ctx.strokeRect(X(COURT_L - 5.8), Z(5.05), 5.8 * sc, 4.9 * sc);
+    for (const hp of HOOPS) {
+      ctx.beginPath(); ctx.arc(X(hp.x), Z(hp.z), THREE_R * sc, hp.dir > 0 ? -1.36 : Math.PI - 1.36, hp.dir > 0 ? 1.36 : Math.PI + 1.36); ctx.stroke();
+      ctx.fillStyle = '#ff6a1a'; ctx.beginPath(); ctx.arc(X(hp.x), Z(hp.z), 5, 0, 6.283); ctx.fill();
+    }
+    ctx.restore();
+    // the shots: misses first so the makes sit on top
+    for (const pass of [0, 1]) for (const r of shots) {
+      if (r.m !== pass) continue;
+      const px = X(r.x), pz = Z(clamp(r.z, 0.2, COURT_W - 0.2)), T = TEAMS[r.t];
+      if (r.m) {
+        ctx.fillStyle = T.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(px, pz, 6.5, 0, 6.283); ctx.fill(); ctx.stroke();
+      } else {
+        ctx.lineCap = 'round';
+        for (const [c, lw] of [['rgba(255,255,255,0.85)', 6], [T.color, 3.2]]) {
+          ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.beginPath();
+          ctx.moveTo(px - 5, pz - 5); ctx.lineTo(px + 5, pz + 5); ctx.moveTo(px + 5, pz - 5); ctx.lineTo(px - 5, pz + 5); ctx.stroke();
+        }
+        ctx.lineCap = 'butt';
+      }
+    }
+    // legend
+    const ly = cy + chh + 18;
+    ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.font = font(15, 700); ctx.fillStyle = '#e8ecf5';
+    ctx.fillStyle = '#e8ecf5'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx + 8, ly, 6.5, 0, 6.283); ctx.stroke(); ctx.fillText('進球', cx + 20, ly);
+    ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx + 78, ly - 5); ctx.lineTo(cx + 88, ly + 5); ctx.moveTo(cx + 88, ly - 5); ctx.lineTo(cx + 78, ly + 5); ctx.stroke();
+    ctx.fillText('沒進', cx + 96, ly);
+    ctx.fillStyle = '#9fb0d0'; ctx.textAlign = 'right';
+    ctx.fillText(shots.length ? `共 ${shots.length} 次出手（灌籃標在起跳位置）` : '這場沒有出手紀錄', cx + cw, ly);
   }
 
   function render() {
@@ -3428,6 +3516,7 @@
       else if (input.hit('start') && game.confirmQuit) { sfx.click(); quitToMenu(); }
       else if (input.hit('pause') || input.hit('start')) { game.mode = 'play'; game.confirmQuit = false; }
     } else if (game.mode === 'over') {
+      if (input.hit('left') || input.hit('right')) { game.overTab = game.overTab ? 0 : 1; sfx.click(); }
       if (game.online && net.role === 'host') {
         if (input.hit('start')) startOnline('host');
         else if (input.hit('pause')) leaveToMenu();

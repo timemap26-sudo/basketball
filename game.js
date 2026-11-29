@@ -575,14 +575,15 @@
     p.chase = 0;
     if (hardCpu(p)) {
       // trailing, it goes for the big shots: more bombs, from farther out, and half-court 10s when desperate
-      const ch = chaseLevel(p.team), deepP = [0.3, 0.5, 0.65, 0.8][ch];
+      const ch = chaseLevel(p.team), deepP = [0.5, 0.65, 0.78, 0.88][ch];
       const r = Math.random() * (newPoss ? 1 : 2); // a catch from a teammate is less likely to start a new one
-      if (r < deepP && (p.idx !== 2 || ch >= 2)) {
+      // the big man bombs less often, unless the team is chasing hard
+      if (r < deepP && (p.idx !== 2 || ch >= 2 || Math.random() < 0.4)) {
         p.plan = 'deep'; p.chase = ch;
         p.deepR = ch >= 3 ? rand(12.9, 13.8) : ch >= 2 ? rand(9.6, 11.6) : ch >= 1 ? rand(8.8, 11.4) : rand(8.0, 11.2);
       }
-      else if (r < deepP + 0.2) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
-      else if (r < deepP + 0.35) p.special = 'alley';
+      else if (r < deepP + 0.15) { p.special = 'sky'; p.skyD = rand(5.5, 12); }
+      else if (r < deepP + 0.27) p.special = 'alley';
     }
     if (game.humans[p.team]) ctrl[p.team] = p;
     return wasShot;
@@ -1568,7 +1569,7 @@
           if (p.chase) floatText(p.chase >= 3 ? '追分！10 分！' : '追分！', p.x, p.height + 1.0, p.z, '#ff8a5c', 22);
           return aiShoot(p);
         }
-        if (p.plan !== 'deep' && d > 7.55 && d < 16 && no.d > 1.2 && Math.random() < (d < 12.3 ? 0.07 : 0.02)) return aiShoot(p);
+        if (p.plan !== 'deep' && d > 7.55 && d < 16 && no.d > 1.1 && Math.random() < (d < 12.3 ? 0.14 : 0.03)) return aiShoot(p);
       }
       if (front && d > 4 && d < 13 && no.d > 2.2 && Math.random() < 0.04) return startDunk(p, FANCY_DUNKS);
       if (d > 7.55 && d < 11.6 && no.d > 2.6 && Math.random() < 0.05) return aiShoot(p);

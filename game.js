@@ -697,8 +697,7 @@
     }
     contest = Math.min(contest, 1.6);
     const deep = Math.max(0, d - 7.4);
-    const bomb = pts >= 4 && hardCpu(p) ? 0.72 : 1; // the hard CPU is a real long-range shooter
-    const sigma = (0.022 + 0.0058 * d + 0.016 * deep ** 1.35) * (1 + 3.0 * (1 - q)) * (1 + 0.8 * contest) * (three ? 0.8 : 1) * bomb;
+    const sigma = (0.022 + 0.0058 * d + 0.016 * deep ** 1.35) * (1 + 3.0 * (1 - q)) * (1 + 0.8 * contest) * (three ? 0.8 : 1);
     let tx = hp.x + gauss() * sigma, tz = hp.z + gauss() * sigma;
     // a human release inside the green zone always goes in, from any distance, and can't be blocked;
     // the custom make rate for your team applies to every distance (2 points out to 10 points).
@@ -708,7 +707,10 @@
     const green = p.userShot && q >= 0.999;
     const light = p.userShot && !green && q >= Q_LIGHT;
     const opt = !game.demo && !cpuTeam(p.team) ? THREE_OPTS[game.threeIdx] : null;
-    const rate = green ? null : p.userShot && !light ? 0 : opt;
+    // the hard CPU is a real long-range shooter: its 4- to 9-point bombs fall about half the time and its
+    // half-court 10s about a quarter of the time, less with a defender right on it
+    const cpuBomb = !p.userShot && pts >= 4 && hardCpu(p) ? (pts >= 10 ? 0.28 : 0.52) * (1 - 0.3 * contest / 1.6) : null;
+    const rate = green ? null : p.userShot && !light ? 0 : cpuBomb != null ? cpuBomb : opt;
     const sure = green || (rate != null && Math.random() < rate);
     if (sure) { tx = hp.x; tz = hp.z; }
     else if (rate != null) {

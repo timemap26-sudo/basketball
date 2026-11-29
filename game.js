@@ -247,6 +247,8 @@
     touchEl.classList.add('on');
   }
   window.addEventListener('touchstart', enableTouch, { passive: true });
+  // the first touch turns on the touch layout: lay the screen out again for it
+  window.addEventListener('touchstart', () => window.dispatchEvent(new Event('resize')), { passive: true, once: true });
   if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) enableTouch();
 
   // iPad / iPhone Safari ignores user-scalable=no: two thumbs on the stick and a button read as a
@@ -367,6 +369,20 @@
     fit = Math.min(canvas.width / VW, canvas.height / VH);
     offX = (canvas.width - VW * fit) / 2;
     offY = (canvas.height - VH * fit) / 2;
+    // phone held upright: the game sits at the top (under the rotate hint), the controls get the space below
+    if (input.touch && innerHeight > innerWidth) offY = Math.min(offY, Math.round(44 * dpr));
+    fitControls();
+  }
+  // shrink the stick and buttons on small landscape screens so they always fit and never overlap;
+  // upright phones use the vw-based layout in index.html instead
+  const btnsEl = document.getElementById('btns');
+  function fitControls() {
+    const W = innerWidth, H = innerHeight;
+    if (H > W) { btnsEl.style.transform = stickEl.style.transform = ''; return; }
+    const base = H <= 500 ? 0.78 : 1;
+    const k = clamp(Math.min(base, (W - 0.07 * W - 24) / (150 + 342 + 20), (H - 0.06 * H - 8) / 215), 0.5, 1);
+    btnsEl.style.transform = `scale(${k})`;
+    stickEl.style.transform = `scale(${Math.min(1, k * 1.05)})`;
   }
   window.addEventListener('resize', resize);
   resize();
@@ -570,6 +586,8 @@
     const d = hyp(hp.x - p.x, hp.z - p.z);
     return clamp(0.07 - 0.0035 * d, 0.018, 0.06);
   }
+  // the light-green band on each side of the green zone (seconds), and the timing quality at its outer edge
+  const LIGHT_T = 0.12 * SHOT_MAX_T, Q_LIGHT = 1 - LIGHT_T / 0.2 - 1e-6;
   const qFromT = (t, g = GREEN_AI) => clamp(1 - Math.max(0, Math.abs(t - APEX) - g) / 0.2, 0, 1);
 
   function reactDefenders(shooter, range, isDunk) {
@@ -620,13 +638,16 @@
     // a human release inside the green zone always goes in, from any distance, and can't be blocked;
     // the custom make rate for your team applies to every distance (2 points out to 10 points).
     // A sure make is aimed dead centre, a custom-rate miss is aimed at the rim
+    // a human release: green = always in; light green = the make rate chosen in the menu (default:
+    // timing-based); outside both = always a miss, whatever the setting
     const green = p.userShot && q >= 0.999;
+    const light = p.userShot && !green && q >= Q_LIGHT;
     const opt = !game.demo && !cpuTeam(p.team) ? THREE_OPTS[game.threeIdx] : null;
-    const rate = green ? null : opt;
+    const rate = green ? null : p.userShot && !light ? 0 : opt;
     const sure = green || (rate != null && Math.random() < rate);
     if (sure) { tx = hp.x; tz = hp.z; }
     else if (rate != null) {
-      const a = Math.random() * Math.PI * 2, off = RIM_R + rand(0.08, 0.2);
+      const a = Math.random() * Math.PI * 2, off = RIM_R + rand(0.11, 0.24);
       tx = hp.x + Math.cos(a) * off; tz = hp.z + Math.sin(a) * off;
     }
     const rx = p.x + p.facing * 0.1, ry = p.y + p.height * 1.06, rz = p.z;
@@ -634,7 +655,8 @@
     ball.holder = null; ball.state = 'free';
     ball.x = rx; ball.y = ry; ball.z = rz;
     ball.vx = (tx - rx) / t; ball.vz = (tz - rz) / t; ball.vy = (HOOP_Y - ry + 0.5 * G * t * t) / t;
-    ball.shot = { team: p.team, hoop: hi, points: pts, shooter: p, dunk: false, scored: false, sure };
+    // released outside both zones: it rims out even if it bounces toward the hoop
+    ball.shot = { team: p.team, hoop: hi, points: pts, shooter: p, dunk: false, scored: false, sure, mustMiss: rate === 0 };
     ball.ignore = p; ball.ignoreT = 0.5; ball.lastTeam = p.team; ball.touchedRim = false; ball.pass = null;
     p.state = 'post'; p.follow = 0.6;
     if (isHuman(p)) {
@@ -1076,6 +1098,15 @@
         if (Math.abs(vn) > 0.8) { sfx.rim(); hp.shake = Math.max(hp.shake, Math.min(0.6, Math.abs(vn) * 0.12)); }
         ball.touchedRim = true;
       }
+    }
+    // a shot that must miss pops back out of the rim instead of dropping through
+    if (ball.shot && ball.shot.mustMiss && ball.shot.hoop === hi && ball.vy < 0 && hd < RIM_R &&
+        ball.y < HOOP_Y + BALL_R + 0.06 && ball.y > HOOP_Y - 0.06) {
+      const ox = hd > 0.02 ? dx / hd : hp.dir, oz = hd > 0.02 ? dz / hd : 0;
+      ball.y = HOOP_Y + BALL_R + 0.07;
+      ball.vx = (ox * 0.4 + hp.dir * 0.6) * rand(2, 3); ball.vz = oz * rand(1, 2) + rand(-0.5, 0.5); ball.vy = rand(1.5, 2.5);
+      ball.touchedRim = true;
+      sfx.rim(); hp.shake = Math.max(hp.shake, 0.4);
     }
     // through the hoop?
     if (prevY >= HOOP_Y && ball.y < HOOP_Y && ball.vy < 0 && hd < RIM_R - BALL_R * 0.3) {
@@ -2749,8 +2780,9 @@
     ctx.fillStyle = 'rgba(93,255,122,0.85)';
     ctx.fillRect(x, y + h * (1 - zc - zh), w, h * zh * 2);
     ctx.fillStyle = 'rgba(199,255,122,0.35)';
-    ctx.fillRect(x, y + h * (1 - zc - zh - 0.12), w, h * 0.12);
-    ctx.fillRect(x, y + h * (1 - zc + zh), w, h * 0.12);
+    const lh = LIGHT_T / SHOT_MAX_T;
+    ctx.fillRect(x, y + h * (1 - zc - zh - lh), w, h * lh);
+    ctx.fillRect(x, y + h * (1 - zc + zh), w, h * lh);
     // a guest sees their own key-hold time, so the meter isn't delayed by the connection
     const held = net.role === 'guest' && input.isDown('shoot') ? (performance.now() - input.pressT) / 1000 : p.stateT;
     const fill = clamp(held / SHOT_MAX_T, 0, 1);

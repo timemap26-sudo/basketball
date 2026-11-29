@@ -116,9 +116,24 @@
     position: fixed; left: 0; right: 0; top: 12px; text-align: center; color: #ffd54a; font-size: 14px;
     pointer-events: none; display: none;
   }
-  @media (max-height: 500px) {
-    #btns { transform: scale(.78); transform-origin: bottom right; }
-    #stick { width: 120px; height: 120px; }
+  /* landscape: game.js scales these to fit the screen */
+  #btns { transform-origin: bottom right; }
+  #stick { transform-origin: bottom left; }
+  /* phone held upright: game on top, stick bottom-left, buttons in two columns bottom-right, sized by screen width */
+  @media (orientation: portrait) {
+    #stick { left: 3vw; bottom: 4vh; width: 36vw; height: 36vw; }
+    #knob { width: 15vw; height: 15vw; margin: -7.5vw 0 0 -7.5vw; }
+    #btns { right: 2vw; bottom: 4vh; width: 54vw; height: 84vw; }
+    #btns button { font-size: clamp(11px, 3.7vw, 16px); }
+    #btns button small { font-size: clamp(8px, 2.5vw, 11px); }
+    #btns [data-act=shoot]  { right: 0;    bottom: 0;    width: 26vw; height: 26vw; }
+    #btns [data-act=jump]   { right: 3vw;  bottom: 28vw; width: 20vw; height: 20vw; }
+    #btns [data-act=sprint] { right: 4vw;  bottom: 50vw; width: 18vw; height: 18vw; }
+    #btns [data-act=pause]  { right: 7vw;  bottom: 70vw; width: 12vw; height: 12vw; }
+    #btns [data-act=pass]   { right: 29vw; bottom: 2vw;  width: 22vw; height: 22vw; }
+    #btns [data-act=cross]  { right: 31vw; bottom: 26vw; width: 18vw; height: 18vw; }
+    #btns [data-act=fancy]  { right: 31vw; bottom: 46vw; width: 18vw; height: 18vw; }
+    #btns [data-act=alley]  { right: 32vw; bottom: 66vw; width: 16vw; height: 16vw; }
   }
   @media (orientation: portrait) and (pointer: coarse) { #rotate { display: block; } }
 </style>

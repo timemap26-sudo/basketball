@@ -472,6 +472,10 @@
   const hardCpu = (p) => !game.demo && cpuTeam(p.team) && game.diff === 2;
   const skillOf = (p) => (game.demo ? 0.74 : cpuTeam(p.team) ? DIFFS[game.diff].oppSkill : 0.76);
 
+  // per-player box score, indexed like `players`
+  const newPlayerStats = () => Array.from({ length: 6 }, () => ({ pts: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, reb: 0, ast: 0, stl: 0, blk: 0, dunks: 0 }));
+  const NO_STATS = newPlayerStats()[0];
+  const ps = (p) => (game.pstats && game.pstats[players.indexOf(p)]) || NO_STATS;
   function newStats() {
     const t = () => ({ fgm: 0, fga: 0, tpm: 0, tpa: 0, dunks: 0, blocks: 0, steals: 0 });
     return [t(), t()];
@@ -493,6 +497,7 @@
     game.banner = null;
     game.pendingEnd = false;
     game.stats = newStats();
+    game.pstats = newPlayerStats();
     game.playTime = 0;
     game.winner = -1;
     players = [];
@@ -548,6 +553,7 @@
     const newPoss = p.team !== game.possession;
     if (forceReset || p.team !== game.possession || ball.touchedRim) game.shotClock = 24;
     ball.holder = p; ball.state = 'held'; ball.pass = null; ball.shot = null;
+    p.astFrom = null;
     ball.touchedRim = false; ball.lastTeam = p.team; ball.ignore = null;
     game.possession = p.team;
     p.plan = Math.random() < (p.idx === 2 ? 0.25 : 0.55) ? 'three' : 'drive'; p.planT = 0; p.aiT = rand(0.1, 0.3);
@@ -664,6 +670,7 @@
     const pts = shotPoints(p.x, p.z, hi), three = pts >= 3;
     const st = game.stats[p.team];
     st.fga++; if (three) st.tpa++;
+    ps(p).fga++; if (three) ps(p).tpa++;
     let contest = 0;
     for (const o of teams[1 - p.team]) {
       const dd = hyp(o.x - p.x, o.z - p.z);
@@ -722,7 +729,7 @@
     ball.vz = rand(-2.5, 2.5);
     ball.shot = null; ball.pass = null;
     ball.lastTeam = o.team; ball.ignore = o; ball.ignoreT = 0.35;
-    game.stats[o.team].blocks++;
+    game.stats[o.team].blocks++; ps(o).blk++;
     sfx.block();
     game.shake = Math.max(game.shake, 0.15);
     banner('BLOCKED!', `${o.name} 火鍋！`, TEAMS[o.team].light, 1.2);
@@ -756,7 +763,7 @@
       slammed: false, blockChecked: false,
     };
     p.facing = -hp.dir;
-    game.stats[p.team].fga++;
+    game.stats[p.team].fga++; ps(p).fga++;
     reactDefenders(p, 2.6, true);
     // on a long flight the defenders waiting under the rim time their jump for the arrival
     if (long > 3) {
@@ -913,7 +920,7 @@
       slammed: false, blockChecked: true,
     };
     p.facing = -hp.dir;
-    game.stats[p.team].fga++;
+    game.stats[p.team].fga++; ps(p).fga++;
   }
 
   // Space: crossover — a hard lateral burst with the ball switching hands; defenders close in front can get shaken
@@ -956,7 +963,7 @@
       ball.vx = (p.x - h.x) * 1.5 + rand(-1, 1); ball.vz = (p.z - h.z) * 1.5 + rand(-1, 1); ball.vy = 1.6;
       ball.lastTeam = p.team; ball.ignore = h; ball.ignoreT = 0.5;
       h.stunT = 0.5;
-      game.stats[p.team].steals++;
+      game.stats[p.team].steals++; ps(p).stl++;
       sfx.steal();
       banner('STEAL!', `${p.name} 抄截成功！`, TEAMS[p.team].light, 1.1);
     }
@@ -1003,6 +1010,13 @@
     game.lastScoreTeam = team;
     const st = game.stats[team];
     if (shot) { st.fgm++; if (pts >= 3) st.tpm++; if (shot.dunk) st.dunks++; shot.scored = true; }
+    const sh = shot && shot.shooter;
+    if (sh) {
+      const s = ps(sh);
+      s.pts += pts; s.fgm++; if (pts >= 3) s.tpm++; if (shot.dunk) s.dunks++;
+      if (sh.astFrom && sh.astFrom !== sh && sh.astFrom.team === sh.team && game.time - sh.astT < 7) ps(sh.astFrom).ast++;
+      sh.astFrom = null;
+    }
     else ball.shot = { team, hoop: hi, points: 2, scored: true };
     hp.net = 1;
     ball.vx *= 0.15; ball.vz *= 0.15; ball.vy = Math.min(ball.vy, -1.2);
@@ -1288,13 +1302,17 @@
     if (!best) return;
     const wasShot = ball.shot, wasPass = ball.pass;
     giveTo(best);
-    if (wasPass && wasPass.from.team === best.team) best.catchT = 0.7;
+    if (wasPass && wasPass.from.team === best.team) {
+      best.catchT = 0.7;
+      best.astFrom = wasPass.from; best.astT = game.time; // a basket soon after this catch is an assist
+    }
     if (wasPass && wasPass.alley && wasPass.to === best && best.y > 0.25) alleyFinish(best);
     if (wasPass && wasPass.from.team !== best.team) {
-      game.stats[best.team].steals++;
+      game.stats[best.team].steals++; ps(best).stl++;
       banner('INTERCEPTED!', `${best.name} 抄截傳球！`, TEAMS[best.team].light, 1.1);
       sfx.steal();
     } else if (wasShot) {
+      if (!wasShot.scored) ps(best).reb++;
       floatText('籃板', best.x, best.y + best.height + 0.5, best.z, TEAMS[best.team].light, 20);
     }
     if (game.pendingEnd) endPeriod();
@@ -1975,6 +1993,7 @@
       g: [game.mode, game.score[0], game.score[1], game.quarter, r2(game.clock), r2(game.shotClock),
         game.possession, game.phase, r2(game.cheer), r2(game.shake), game.winner, game.lastScoreTeam],
       st: game.stats,
+      ps: game.pstats,
       bid: game.bannerId,
       bn: game.banner ? { text: game.banner.text, sub: game.banner.sub, color: game.banner.color, t: r2(game.banner.t), dur: game.banner.dur } : null,
       tx: game.texts.map((t) => [t.text, r2(t.x), r2(t.y), r2(t.z), t.color, t.size, r2(t.t)]),
@@ -1996,6 +2015,7 @@
       game.phase = g[7]; game.cheer = g[8]; game.shake = Math.max(game.shake, g[9]); game.winner = g[10];
       game.lastScoreTeam = g[11] === 0 || g[11] === 1 ? g[11] : -1;
       if (m.st) game.stats = m.st;
+      if (Array.isArray(m.ps)) game.pstats = m.ps;
       if (m.bid !== net.bannerId) { net.bannerId = m.bid; game.banner = m.bn; }
       game.texts = (m.tx || []).map((a) => ({ text: String(a[0]), x: a[1], y: a[2], z: a[3], color: a[4], size: a[5], t: a[6] }));
       (m.p || []).forEach((a, i) => {
@@ -3232,38 +3252,70 @@
   }
 
   function drawGameOver() {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, VW, VH);
-    const W = 600, H = 400, x = VW / 2 - W / 2, y = 150;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, VW, VH);
+    const W = 1080, H = 560, x = VW / 2 - W / 2, y = 80;
     panel(x, y, W, H);
     const win = game.winner === game.localTeam;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = font(54, 900); ctx.fillStyle = win ? '#ffd54a' : '#9fb0d0';
-    ctx.fillText(win ? '勝利！' : '落敗…', VW / 2, y + 55);
-    ctx.font = font(40, 900);
-    ctx.fillStyle = '#fff'; ctx.fillText(':', VW / 2, y + 118);
-    ctx.textAlign = 'right'; ctx.fillStyle = TEAMS[0].color; ctx.fillText(`${TEAMS[0].name}  ${game.score[0]}`, VW / 2 - 28, y + 120);
-    ctx.textAlign = 'left'; ctx.fillStyle = TEAMS[1].color; ctx.fillText(`${game.score[1]}  ${TEAMS[1].name}`, VW / 2 + 28, y + 120);
-    ctx.textAlign = 'center';
-    const rows = [
-      ['投籃命中', (s) => `${s.fgm}/${s.fga}`],
-      ['三分以上命中', (s) => `${s.tpm}/${s.tpa}`],
-      ['灌籃', (s) => `${s.dunks}`],
-      ['火鍋', (s) => `${s.blocks}`],
-      ['抄截', (s) => `${s.steals}`],
+    ctx.font = font(44, 900); ctx.fillStyle = win ? '#ffd54a' : '#9fb0d0';
+    ctx.fillText(win ? '勝利！' : '落敗…', VW / 2, y + 40);
+    ctx.font = font(34, 900);
+    ctx.fillStyle = '#fff'; ctx.fillText(':', VW / 2, y + 90);
+    ctx.textAlign = 'right'; ctx.fillStyle = TEAMS[0].color; ctx.fillText(`${TEAMS[0].name}  ${game.score[0]}`, VW / 2 - 24, y + 92);
+    ctx.textAlign = 'left'; ctx.fillStyle = TEAMS[1].color; ctx.fillText(`${game.score[1]}  ${TEAMS[1].name}`, VW / 2 + 24, y + 92);
+
+    // box score: one table per team, a row per player plus the team total
+    const pct = (m, a) => `${m}/${a}`;
+    const cols = [
+      ['得分', (s) => `${s.pts}`], ['投籃', (s) => pct(s.fgm, s.fga)], ['3分以上', (s) => pct(s.tpm, s.tpa)],
+      ['籃板', (s) => `${s.reb}`], ['助攻', (s) => `${s.ast}`], ['抄截', (s) => `${s.stl}`], ['火鍋', (s) => `${s.blk}`], ['灌籃', (s) => `${s.dunks}`],
     ];
-    ctx.font = font(18, 700);
-    rows.forEach(([label, fn], i) => {
-      const ry = y + 175 + i * 32;
-      ctx.fillStyle = '#9fb0d0'; ctx.fillText(label, VW / 2, ry);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(fn(game.stats[0]), VW / 2 - 150, ry);
-      ctx.fillText(fn(game.stats[1]), VW / 2 + 150, ry);
-    });
-    ctx.font = font(16, 600); ctx.fillStyle = '#ffd54a';
+    const nameX = x + 40, colX0 = x + 330, colW = 92;
+    const all = players.map((p) => ({ p, s: ps(p) }));
+    // MVP: most points, then rebounds + assists + steals + blocks
+    const val = (e) => e.s.pts * 10 + e.s.reb + e.s.ast + e.s.stl + e.s.blk;
+    const mvp = all.reduce((a, b) => (val(b) > val(a) ? b : a), all[0]);
+    for (let t = 0; t < 2; t++) {
+      const ty = y + 128 + t * 196;
+      const T = TEAMS[t];
+      ctx.fillStyle = t === 0 ? 'rgba(232,69,44,0.16)' : 'rgba(107,63,192,0.18)'; rrect(x + 20, ty, W - 40, 184, 10); ctx.fill();
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.font = font(20, 900); ctx.fillStyle = T.light;
+      ctx.fillText(`${T.name}隊${t === game.localTeam && !game.demo ? '（你）' : game.online ? '（對手）' : ''}`, nameX, ty + 22);
+      ctx.textAlign = 'center'; ctx.font = font(14, 700); ctx.fillStyle = '#9fb0d0';
+      cols.forEach(([label], c) => ctx.fillText(label, colX0 + c * colW, ty + 22));
+      const rows = all.filter((e) => e.p.team === t);
+      rows.forEach((e, r) => {
+        const ry = ty + 56 + r * 34;
+        if (r % 2 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(x + 28, ry - 15, W - 56, 30); }
+        ctx.textAlign = 'left'; ctx.font = font(18, 800); ctx.fillStyle = '#fff';
+        ctx.fillText(`#${e.p.num}  ${e.p.name}`, nameX, ry);
+        if (e === mvp && e.s.pts > 0) {
+          const w = ctx.measureText(`#${e.p.num}  ${e.p.name}`).width;
+          ctx.fillStyle = '#ffd54a'; rrect(nameX + w + 10, ry - 11, 52, 22, 11); ctx.fill();
+          ctx.fillStyle = '#1a1200'; ctx.font = font(13, 900); ctx.textAlign = 'center'; ctx.fillText('MVP', nameX + w + 36, ry + 1);
+        }
+        ctx.textAlign = 'center';
+        cols.forEach(([, fn], c) => {
+          ctx.font = font(c === 0 ? 20 : 17, c === 0 ? 900 : 700); ctx.fillStyle = c === 0 ? '#ffd54a' : '#e8ecf5';
+          ctx.fillText(fn(e.s), colX0 + c * colW, ry);
+        });
+      });
+      // team totals
+      const tot = rows.reduce((a, e) => { for (const k in a) a[k] += e.s[k]; return a; }, { ...NO_STATS, pts: 0 });
+      const ry = ty + 56 + 3 * 34 + 4;
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x + 28, ry - 18); ctx.lineTo(x + W - 28, ry - 18); ctx.stroke();
+      ctx.textAlign = 'left'; ctx.font = font(16, 800); ctx.fillStyle = '#9fb0d0'; ctx.fillText('全隊', nameX, ry);
+      ctx.textAlign = 'center';
+      cols.forEach(([, fn], c) => { ctx.font = font(16, 800); ctx.fillStyle = c === 0 ? T.light : '#c9d4ea'; ctx.fillText(fn(tot), colX0 + c * colW, ry); });
+    }
+
+    ctx.textAlign = 'center'; ctx.font = font(16, 600); ctx.fillStyle = '#ffd54a';
     const foot = !game.online ? '按 Enter / 點擊畫面 返回主選單'
       : net.role === 'host' ? (input.touch ? '投籃鍵 再來一場 · II 離開' : '按 Enter 再來一場 · Esc 離開')
         : (input.touch ? '等待主機開新局 · II 離開' : '等待主機開新局 · Esc 離開');
-    ctx.fillText(foot, VW / 2, y + H - 28);
+    ctx.fillText(foot, VW / 2, y + H - 22);
   }
 
   function render() {

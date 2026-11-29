@@ -26,18 +26,25 @@
 
   const TEAMS = [
     { name: '烈焰', en: 'BLAZE', color: '#e8452c', dark: '#9e2614', light: '#ffc2b0', paint: 'rgba(232,69,44,0.28)' },
-    { name: '浪潮', en: 'WAVES', color: '#2b7de9', dark: '#173f80', light: '#b8d6ff', paint: 'rgba(43,125,233,0.28)' },
+    { name: '浪潮', en: 'WAVES', color: '#6b3fc0', dark: '#3b1d78', light: '#ffd25e', paint: 'rgba(107,63,192,0.28)' },
   ];
+  // real heights (m) and weights (kg); jersey / trim / shorts / number colours follow each star's uniform
   const ROSTER = [
     [
-      { num: 7, name: '吳家慶', skin: '#f1c27d', hair: '#2b1b0e', style: 'spiky', height: 1.9 },
-      { num: 23, name: '許昭博', skin: '#c68642', hair: '#1a1a1a', style: 'afro', height: 1.98 },
-      { num: 34, name: '陳羿名', skin: '#8d5524', hair: '#111', style: 'buzz', height: 2.08 },
+      { num: 3, name: 'Iverson', height: 1.83, kg: 75, skin: '#8a5530', hair: '#141010', style: 'cornrows', sleeve: true,
+        jersey: '#f4f4f4', trim: '#d5232f', shorts: '#f4f4f4', numC: '#d5232f' },
+      { num: 23, name: 'Jordan', height: 1.98, kg: 98, skin: '#7a4a2c', hair: '#1a1210', style: 'bald',
+        jersey: '#ce1141', trim: '#111111', shorts: '#ce1141', numC: '#ffffff' },
+      { num: 11, name: '姚明', height: 2.29, kg: 141, skin: '#f0c9a0', hair: '#141414', style: 'crew',
+        jersey: '#ce1141', trim: '#ffffff', shorts: '#ce1141', numC: '#ffffff' },
     ],
     [
-      { num: 23, name: 'Jordan', skin: '#ffdbac', hair: '#3b2414', style: 'flattop', height: 1.9 },
-      { num: 24, name: 'Kobe', skin: '#e0ac69', hair: '#2a2a3a', style: 'swoop', height: 1.98 },
-      { num: 32, name: "O'Neal", skin: '#a1665e', hair: '#1a1a1a', style: 'mohawk', height: 2.1 },
+      { num: 30, name: 'Curry', height: 1.88, kg: 93, skin: '#c08552', hair: '#1c1410', style: 'short', beard: true,
+        jersey: '#f6f6f6', trim: '#1d428a', shorts: '#f6f6f6', numC: '#1d428a' },
+      { num: 24, name: 'Kobe', height: 1.98, kg: 96, skin: '#8f5a35', hair: '#16100c', style: 'buzz',
+        jersey: '#fdb927', trim: '#552583', shorts: '#fdb927', numC: '#552583' },
+      { num: 32, name: "O'Neal", height: 2.16, kg: 147, skin: '#5e3a24', hair: '#120c0a', style: 'bald',
+        jersey: '#fdb927', trim: '#552583', shorts: '#fdb927', numC: '#552583' },
     ],
   ];
   const DIFFS = [
@@ -434,6 +441,9 @@
     const r = ROSTER[team][idx];
     return {
       team, idx, ...r,
+      // lighter players are quicker; heavier ones are built wider
+      spdK: clamp(1.1 - (r.kg - 75) * 0.0025, 0.92, 1.08),
+      wideK: clamp(Math.sqrt(r.kg / (r.height * r.height) / 24), 0.94, 1.18),
       x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, wantVx: 0, wantVz: 0, tx: 0, tz: 0,
       facing: team === 0 ? 1 : -1, state: 'idle', stateT: 0, runPhase: rand(0, 6), dribble: 0,
       lockT: 0, stunT: 0, stealCD: 0, reachT: 0, jumpAt: -1, aiT: 0, spot: [0, 1, 5][idx], spotT: rand(2, 5),
@@ -1350,7 +1360,7 @@
     const dx = tx - p.x, dz = tz - p.z, d = hyp(dx, dz);
     p.sprint = sprint;
     if (d < stopR) { p.wantVx = 0; p.wantVz = 0; return; }
-    let sp = (sprint ? SPRINT : RUN) * (ball.holder === p ? 0.92 : 1);
+    let sp = (sprint ? SPRINT : RUN) * (ball.holder === p ? 0.92 : 1) * p.spdK;
     sp *= Math.min(1, d / 0.9);
     p.wantVx = dx / d * sp; p.wantVz = dz / d * sp;
   }
@@ -1565,7 +1575,7 @@
     const ax = inp.axis();
     const hasBall = ball.holder === p;
     const sprint = inp.isDown('sprint');
-    const sp = (sprint ? SPRINT : RUN) * (hasBall ? 0.92 : 1);
+    const sp = (sprint ? SPRINT : RUN) * (hasBall ? 0.92 : 1) * p.spdK;
     p.wantVx = ax.x * sp; p.wantVz = ax.z * sp;
     p.sprint = sprint && ax.m > 0.1;
     if (game.phase === 'jump') {
@@ -1845,7 +1855,7 @@
     newGame(false, { humans: [true, true], localTeam: role === 'host' ? 0 : 1, online: true });
     for (const p of players) p.nx = null;
     $('chat').classList.remove('hidden');
-    banner('連線成功！', role === 'host' ? '你是 烈焰隊（紅）· 跳球開始' : '你是 浪潮隊（藍）· 跳球開始', '#5dff7a', 2);
+    banner('連線成功！', role === 'host' ? '你是 烈焰隊（紅）· 跳球開始' : '你是 浪潮隊（紫金）· 跳球開始', '#5dff7a', 2);
     input.endFrame();
   }
 
@@ -2546,18 +2556,34 @@
       blob(c);
       return;
     }
+    if (p.style === 'bald') {
+      // shaved head: just a shine on top
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.beginPath(); ctx.ellipse(hx + r * 0.15, hy - r * 0.62, r * 0.3, r * 0.13, -0.25, 0, 6.283); ctx.fill();
+      return;
+    }
     // sideburns in front of the ear
     ctx.fillStyle = c;
     rrect(hx - r * 0.5, hy - r * 0.25, r * 0.13, r * 0.5, r * 0.05); ctx.fill();
     // cap of hair covering the top/back of the head
-    const low = p.style === 'buzz' ? 0.08 : 0.0;
+    const low = p.style === 'buzz' ? 0.08 : p.style === 'crew' || p.style === 'short' ? 0.03 : 0.0;
     ctx.beginPath();
     ctx.arc(hx, hy, r * 1.04, Math.PI * (0.92 + low), Math.PI * (1.98 - low));
     ctx.quadraticCurveTo(hx + r * 0.3, hy - r * (0.35 + low), hx - r * 0.2, hy - r * 0.2);
     ctx.quadraticCurveTo(hx - r * 0.7, hy + r * 0.15, hx - r * 0.98, hy + r * 0.25);
     ctx.closePath();
     blob(c);
-    if (p.style === 'spiky') {
+    if (p.style === 'cornrows') {
+      // braids running from the hairline to the back
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = r * 0.05;
+      for (let i = 0; i < 4; i++) {
+        const y0 = hy - r * (0.9 - i * 0.17);
+        ctx.beginPath(); ctx.moveTo(hx + r * 0.55, y0); ctx.quadraticCurveTo(hx, y0 - r * 0.12, hx - r * 0.85, y0 + r * 0.25); ctx.stroke();
+      }
+    } else if (p.style === 'crew') {
+      // neat short crew cut, a little volume at the front
+      ctx.beginPath(); ctx.ellipse(hx + r * 0.3, hy - r * 0.76, r * 0.5, r * 0.15, -0.2, 0, 6.283); ctx.fill();
+    } else if (p.style === 'spiky') {
       ctx.beginPath();
       for (let i = 0; i < 4; i++) {
         const a = Math.PI * (1.12 + i * 0.22);
@@ -2617,6 +2643,10 @@
     ctx.beginPath(); ctx.moveTo(hx + r * 0.5, hy + r * 0.2); ctx.lineTo(hx + r * 0.56, hy + r * 0.34); ctx.lineTo(hx + r * 0.48, hy + r * 0.36); ctx.stroke();
     // mouth
     const mx = hx + r * 0.46, my = hy + r * 0.56;
+    if (p.beard) {
+      ctx.fillStyle = 'rgba(30,20,15,0.35)';
+      ctx.beginPath(); ctx.ellipse(mx - r * 0.02, my + r * 0.13, r * 0.26, r * 0.15, 0, 0, 6.283); ctx.fill();
+    }
     if (mood === 'wow') {
       ctx.fillStyle = '#5a1f18'; ctx.beginPath(); ctx.ellipse(mx, my, r * 0.11, r * 0.11, 0, 0, 6.283); ctx.fill();
     } else if (mood === 'happy') {
@@ -2685,7 +2715,8 @@
     let fb, ff;
     if (air) { fb = [-0.14, hipY * 0.35]; ff = [0.08, hipY * 0.25]; }
     else { fb = [-sw * 0.26 * amp, -Math.max(0, sw) * 0.12 * amp]; ff = [sw * 0.26 * amp, -Math.max(0, -sw) * 0.12 * amp]; }
-    const legW = 0.16;
+    const W = p.wideK || 1; // build: heavier players are drawn wider
+    const legW = 0.16 * W;
     const shoe = (x, y, front) => {
       ctx.beginPath(); ctx.ellipse(x + 0.06, y - 0.05, 0.15, 0.085, 0, 0, 6.283); blob(front ? T.color : shade(T.color.length === 7 ? T.color : '#888888', 0.8));
       ctx.fillStyle = '#fff'; ctx.fillRect(x - 0.08, y - 0.02, 0.28, 0.025);
@@ -2696,29 +2727,32 @@
     // back leg + arm
     limb(0, hipY, fb[0], fb[1] - 0.04, [0.06, 0], legW, skinBack);
     shoe(fb[0], fb[1], false);
-    circ(lean - 0.2, shY + 0.1, 0.1); blob(skinBack); // shoulder
-    limb(lean - 0.2, shY + 0.1, hb[0], hb[1], [-0.05, 0.06], 0.145, skinBack);
+    circ(lean - 0.2 * W, shY + 0.1, 0.1 * W); blob(skinBack); // shoulder
+    limb(lean - 0.2 * W, shY + 0.1, hb[0], hb[1], [-0.05, 0.06], 0.145 * W, skinBack);
     circ(hb[0], hb[1], 0.085); blob(skinBack);
-    // shorts
-    rrect(-0.27 + lean * 0.5, hipY - 0.06, 0.54, 0.27 * hs, 0.09); blob(T.dark);
+    // shorts, with a stripe down the side in the trim colour
+    const JS = p.jersey || T.color, TR = p.trim || T.light, SH = p.shorts || T.dark;
+    rrect(-0.27 * W + lean * 0.5, hipY - 0.06, 0.54 * W, 0.27 * hs, 0.09); blob(SH);
+    ctx.fillStyle = TR; ctx.fillRect(0.2 * W + lean * 0.5, hipY - 0.04, 0.045, 0.27 * hs - 0.04);
     // athletic tank top: broad shoulders tapering to the waist
     {
-      const L = lean, top = shY - 0.02, bot = hipY + 0.07;
+      const L = lean, top = shY - 0.02, bot = hipY + 0.07, a = 0.33 * W, b = 0.2 * W, c = 0.25 * W, d = 0.18 * W;
       ctx.beginPath();
-      ctx.moveTo(L - 0.33, top + 0.1);
-      ctx.quadraticCurveTo(L - 0.33, top - 0.02, L - 0.2, top - 0.02);
-      ctx.lineTo(L + 0.2, top - 0.02);
-      ctx.quadraticCurveTo(L + 0.33, top - 0.02, L + 0.33, top + 0.1);
-      ctx.lineTo(L + 0.25, bot - 0.06);
-      ctx.quadraticCurveTo(L + 0.25, bot, L + 0.18, bot);
-      ctx.lineTo(L - 0.18, bot);
-      ctx.quadraticCurveTo(L - 0.25, bot, L - 0.25, bot - 0.06);
+      ctx.moveTo(L - a, top + 0.1);
+      ctx.quadraticCurveTo(L - a, top - 0.02, L - b, top - 0.02);
+      ctx.lineTo(L + b, top - 0.02);
+      ctx.quadraticCurveTo(L + a, top - 0.02, L + a, top + 0.1);
+      ctx.lineTo(L + c, bot - 0.06);
+      ctx.quadraticCurveTo(L + c, bot, L + d, bot);
+      ctx.lineTo(L - d, bot);
+      ctx.quadraticCurveTo(L - c, bot, L - c, bot - 0.06);
       ctx.closePath();
-      blob(T.color);
-      // collar and hem trim
-      ctx.strokeStyle = T.light; ctx.lineWidth = 0.035;
+      blob(JS);
+      // collar, armholes and hem in the trim colour
+      ctx.strokeStyle = TR; ctx.lineWidth = 0.045;
       ctx.beginPath(); ctx.moveTo(L - 0.1, top); ctx.quadraticCurveTo(L + 0.02, top + 0.12, L + 0.14, top); ctx.stroke();
-      ctx.fillStyle = T.light; ctx.fillRect(L - 0.22, hipY - 0.03, 0.44, 0.035);
+      ctx.beginPath(); ctx.moveTo(L + a - 0.02, top + 0.06); ctx.quadraticCurveTo(L + a - 0.12, top + 0.2, L + c - 0.02, top + 0.3); ctx.stroke();
+      ctx.fillStyle = TR; ctx.fillRect(L - 0.22 * W, hipY - 0.03, 0.44 * W, 0.035);
     }
     // front leg
     limb(0.04, hipY, ff[0], ff[1] - 0.04, [0.06, 0], legW, p.skin);
@@ -2726,8 +2760,9 @@
     // a raised front arm goes behind the big head so it never covers the face
     const armUp = hf[1] < headY + headR * 0.3;
     const frontArm = () => {
-      circ(lean + 0.17, shY + 0.1, 0.105); blob(p.skin); // shoulder
-      limb(lean + 0.17, shY + 0.1, hf[0], hf[1], [-0.05, 0.06], 0.15, p.skin);
+      circ(lean + 0.17 * W, shY + 0.1, 0.105 * W); blob(p.skin); // shoulder
+      // Iverson's shooting sleeve: a white sleeve over the front arm
+      limb(lean + 0.17 * W, shY + 0.1, hf[0], hf[1], [-0.05, 0.06], 0.15 * W, p.sleeve ? '#f2f2f2' : p.skin);
       circ(hf[0], hf[1], 0.09); blob(p.skin);
     };
     if (armUp) frontArm();
@@ -2737,9 +2772,6 @@
     circ(hx, headY, headR); blob(p.skin);
     circ(hx - headR * 0.72, headY + headR * 0.12, headR * 0.2); blob(p.skin); // ear
     hairFront(p, hx, headY, headR);
-    // team headband
-    ctx.strokeStyle = T.color; ctx.lineWidth = headR * 0.2; ctx.lineCap = 'butt';
-    ctx.beginPath(); ctx.arc(hx, headY + headR * 0.1, headR * 1.0, Math.PI * 1.18, Math.PI * 1.86); ctx.stroke();
     drawFace(p, hx, headY, headR, mood);
     if (!armUp) frontArm();
     ctx.restore();
@@ -2747,22 +2779,29 @@
 
     // jersey number (pixel-space text)
     const np = proj(p.x, p.y + 0.82 * hs - bob, p.z);
-    ctx.fillStyle = '#fff'; ctx.font = font(Math.round(17 * P.k), 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = p.numC || '#fff'; ctx.font = font(Math.round(17 * P.k), 900); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(p.num), np.x + lean * u, np.y);
+
+    // name under the player's feet
+    {
+      const fp = proj(p.x, 0, p.z);
+      ctx.font = font(Math.round(13 * P.k), 800); ctx.textBaseline = 'middle';
+      const w = ctx.measureText(p.name).width + 10, ny = fp.y + 13 * P.k;
+      ctx.fillStyle = 'rgba(8,10,20,0.6)'; rrect(fp.x - w / 2, ny - 8 * P.k, w, 16 * P.k, 8 * P.k); ctx.fill();
+      ctx.fillStyle = T.light; ctx.fillText(p.name, fp.x, ny + 0.5);
+    }
 
     if (isHuman(p)) {
       const mine = p.team === game.localTeam;
       const tp = proj(p.x, p.y + p.height + 0.45, p.z);
       ctx.fillStyle = mine ? '#ffd54a' : TEAMS[p.team].light;
       ctx.beginPath(); ctx.moveTo(tp.x - 8, tp.y - 10); ctx.lineTo(tp.x + 8, tp.y - 10); ctx.lineTo(tp.x, tp.y); ctx.closePath(); ctx.fill();
-      ctx.font = font(13); ctx.fillStyle = '#fff'; ctx.textBaseline = 'bottom';
-      ctx.fillText(p.name, tp.x, tp.y - 12);
       if (mine && p.state === 'shoot' && p.userShot && hasBall) drawMeter(p);
       if (mine && hasBall && p.state === 'idle') {
         const pts = shotPoints(p.x, p.z, attackHoop(p.team));
         if (pts >= 3) {
           const c = pts === 10 ? TEN_COLOR : pts === 3 ? '#ffffff' : POINT_LINES.find((l) => l.pts === pts).color;
-          const bx = tp.x, by = tp.y - 40;
+          const bx = tp.x, by = tp.y - 22;
           ctx.font = font(13, 900); ctx.textBaseline = 'middle';
           const w = ctx.measureText(`${pts}分`).width + 14;
           ctx.fillStyle = 'rgba(8,10,20,0.75)'; rrect(bx - w / 2, by - 10, w, 20, 10); ctx.fill();

@@ -93,8 +93,9 @@
   const FANCY_DUNKS = DUNKS.filter((d) => !POWER_DUNKS.includes(d) && d !== ALLEY_DUNK && d !== SKY_DUNK && d !== POSTER_DUNK);
   // S (the dunk key) picks from every regular move, power and fancy
   const S_DUNKS = [...POWER_DUNKS, ...FANCY_DUNKS];
-  // A + S takes off from any distance
-  const LONG_DUNK_R = Infinity; // A + S: fly in from anywhere
+  // A + S takes off from any distance with every fancy move; S alone also flies in from anywhere,
+  // but only with the plain power dunks
+  const LONG_DUNK_R = Infinity; // fly in from anywhere
   // offensive spots: [distance from hoop, angle] (angle 0 = straight out to the court)
   const SPOTS = [
     [7.3, 0], [7.0, 1.0], [7.0, -1.0], [6.8, 1.42], [6.8, -1.42],
@@ -469,7 +470,7 @@
       lockT: 0, stunT: 0, duckT: 0, stealCD: 0, reachT: 0, jumpAt: -1, aiT: 0, spot: [0, 1, 5][idx], spotT: rand(2, 5),
       cutT: 0, driveSide: Math.random() < 0.5 ? 1 : -1, sprint: false, releaseAt: 0, follow: 0,
       dunk: null, plan: 'drive', planT: 0, userShot: false, catchT: 0, blinkPh: rand(0, 4),
-      crossT: 0, crossCD: 0, crossSide: 1,
+      crossT: 0, crossCD: 0, crossSide: 1, crossMove: 0, crossDur: 0.4, crossDir: 1, crossY0: 0.85,
     };
   }
   const reachOf = (p) => p.height * 1.22 + p.y + (p.y > 0.05 ? 0.15 : 0);
@@ -796,7 +797,9 @@
     p.state = 'dunk'; p.stateT = 0; p.vx = p.vz = p.vy = 0;
     // a long take-off flies longer and soars high in the middle of the flight
     const d = hyp(hp.x - p.x, hp.z - p.z), long = Math.max(0, d - 3.2);
-    let type = d > 9 ? SKY_DUNK : pick(set.filter((t) => t !== POSTER_DUNK));
+    const pool = set.filter((t) => t !== POSTER_DUNK);
+    // a fancy flight from beyond 9 m can be any move (shown as SKY + the move) or the classic SKY WALK
+    let type = d > 9 && set !== POWER_DUNKS ? pick([SKY_DUNK, ...pool.filter((t) => t !== SKY_DUNK)]) : pick(pool);
     let up = Math.min(1.7, DUNK_UP * (1 + long * 0.2)), lift = Math.min(1.35, 1.05 + long * 0.13);
     let arc = clamp((long - 2.5) * 0.25, 0, 3.2);
     const tx = hp.x + hp.dir * 0.5, tz = hp.z + clamp(p.z - hp.z, -1, 1) * 0.25;
@@ -991,14 +994,26 @@
     game.stats[p.team].fga++; ps(p).fga++;
   }
 
-  // Space: crossover — a hard lateral burst with the ball switching hands; defenders close in front can get shaken
-  const CROSS_DUR = 0.28, CROSS_CD = 0.9;
+  // Space: a dribble move — a lateral burst with the ball switching hands (crossover, between the legs,
+  // behind the back or a spin); defenders close in front can get shaken
+  // lat / fwd: peak sideways and forward speed of the burst
+  const CROSS_MOVES = [
+    { zh: '交叉運球', dur: 0.36, lat: 7.2, fwd: 2.2 },
+    { zh: '胯下運球', dur: 0.4, lat: 6.4, fwd: 1.8 },
+    { zh: '背後運球', dur: 0.42, lat: 6.8, fwd: 2.4 },
+    { zh: '轉身運球', dur: 0.5, lat: 5.6, fwd: 3.2 },
+  ];
   function crossover(p, ax) {
     if (p.crossCD > 0 || p.state !== 'idle' || p.y > 0 || ball.holder !== p) return;
     const side = Math.abs(ax.z) > 0.25 ? Math.sign(ax.z) : -p.crossSide;
     const dir = HOOPS[attackHoop(p.team)].x > p.x ? 1 : -1;
-    p.crossSide = side; p.crossT = CROSS_DUR; p.crossCD = CROSS_CD;
-    p.vz = side * 7.2; p.vx = dir * 2.4 + p.vx * 0.3;
+    let mi = (Math.random() * CROSS_MOVES.length) | 0;
+    if (mi === p.crossMove && p.crossCD > -1) mi = (mi + 1 + ((Math.random() * (CROSS_MOVES.length - 1)) | 0)) % CROSS_MOVES.length;
+    const mv = CROSS_MOVES[mi];
+    p.crossMove = mi; p.crossSide = side; p.crossDir = dir;
+    p.crossT = p.crossDur = mv.dur; p.crossCD = mv.dur + 0.3;
+    p.crossY0 = ball.y;
+    floatText(mv.zh, p.x, p.height + 0.9, p.z, '#9fe0ff', 18);
     sfx.bounce(0.6);
     let shook = false;
     for (const o of teams[1 - p.team]) {
@@ -1095,6 +1110,7 @@
       const far = shot.dist > 4 ? `（${shot.dist.toFixed(1)} 公尺起飛）` : '';
       if (shot.over) banner(shot.type.en, `${name} 從 ${shot.over} 頭上飛過去灌籃！+2`, '#ffd54a', 2.2);
       else if (shot.alley) banner(`ALLEY-OOP ${shot.type.en}`, `${name} 空中接力${shot.type.zh}！+2`, '#7fe8ff', 2.0);
+      else if (shot.dist > 9 && shot.type !== SKY_DUNK) banner(`SKY ${shot.type.en}`, `${name} 飛天${shot.type.zh}！+2${far}`, '#7fe8ff', 2.0);
       else banner(shot.type.en, `${name} ${shot.type.zh}！+2${far}`, '#ffd54a', 1.8);
       sfx.cheer(true);
     } else if (pts >= 4) {
@@ -1306,9 +1322,22 @@
         ball.dribbleN = n;
         if (Math.abs(ball.x - cam.x) < 10 && net.role !== 'guest') sfx.bounce(isHuman(p) ? 0.45 : 0.2);
       }
-      ball.x = p.x + f * 0.38 + p.vx * 0.04;
-      ball.z = p.z + 0.14 + (p.crossT > 0 ? p.crossSide * 0.25 * Math.sin(p.crossT / CROSS_DUR * Math.PI) : 0);
-      ball.y = BALL_R + (handY - BALL_R) * c;
+      let xo = 0.38, zo = 0.14, y = BALL_R + (handY - BALL_R) * c;
+      if (p.crossT > 0) {
+        // dribble move: the ball leaves the hand where it was and ends back at the top of a dribble
+        const s = 1 - p.crossT / p.crossDur, sn = Math.sin(Math.PI * s), sd = p.crossSide;
+        const H = p.crossY0 + (handY - p.crossY0) * s, low = BALL_R + (H - BALL_R) * Math.abs(Math.cos(Math.PI * s));
+        switch (p.crossMove) {
+          case 1: xo = 0.38 - 0.42 * sn; zo += sd * 0.24 * sn; y = low; break; // 胯下: under the body
+          case 2: xo = 0.38 - 0.78 * sn; zo += sd * 0.3 * sn; y = low; break; // 背後: around behind him
+          case 3: { const a = Math.PI * 2 * s; xo = 0.38 * Math.cos(a); zo += sd * 0.38 * Math.sin(a); y = H + 0.12 * sn; break; } // 轉身
+          default: zo += sd * 0.32 * sn; y = low; // 交叉: across in front
+        }
+        if (s > 0.97) p.dribble = 0; // pick the normal dribble back up from the hand
+      }
+      ball.x = p.x + f * xo + p.vx * 0.04;
+      ball.z = p.z + zo;
+      ball.y = y;
       ball.rot += spd * dt * 3;
     }
     ball.vx = p.vx; ball.vz = p.vz; ball.vy = 0;
@@ -1398,7 +1427,7 @@
     if (p.duckT > 0) p.duckT -= dt;
     if (p.stealCD > 0) p.stealCD -= dt;
     if (p.reachT > 0) p.reachT -= dt;
-    if (p.crossCD > 0) p.crossCD -= dt;
+    if (p.crossCD > -1) p.crossCD -= dt; // keeps counting a little below 0: "a move was just done"
     if (p.crossT > 0) p.crossT -= dt;
     if (p.follow > 0) p.follow -= dt;
     if (p.jumpAt > 0) {
@@ -1413,10 +1442,18 @@
       let wx = p.wantVx, wz = p.wantVz;
       if (p.lockT > 0) { wx = 0; wz = 0; }
       if (p.stunT > 0) { wx *= 0.3; wz *= 0.3; }
-      if (p.crossT > 0) { wx = p.vx; wz = p.vz; } // ride out the crossover burst
-      const a = 32 * dt;
-      p.vx += clamp(wx - p.vx, -a, a);
-      p.vz += clamp(wz - p.vz, -a, a);
+      if (p.crossT > 0) {
+        // dribble move: ease into the sideways burst and back out of it, no sudden jumps
+        const mv = CROSS_MOVES[p.crossMove] || CROSS_MOVES[0];
+        const s = 1 - p.crossT / p.crossDur, bump = Math.sin(Math.PI * Math.min(1, 0.1 + s * 1.05));
+        const k = Math.min(1, dt * 20);
+        p.vz += (p.crossSide * mv.lat * bump + wz * 0.15 - p.vz) * k;
+        p.vx += (p.crossDir * mv.fwd * (0.5 + 0.5 * bump) + wx * 0.2 - p.vx) * k;
+      } else {
+        const a = 32 * dt;
+        p.vx += clamp(wx - p.vx, -a, a);
+        p.vz += clamp(wz - p.vz, -a, a);
+      }
     } else if (grounded) {
       const f = Math.max(0, 1 - 12 * dt);
       p.vx *= f; p.vz *= f;
@@ -1735,13 +1772,14 @@
     // Q: steal
     // S without the ball (or the phone's shoot button): steal
     if ((inp.hit('steal') || inp.hit('fancy')) && !hasBall && ball.holder && ball.holder.team !== p.team) trySteal(p);
-    // S: dunk (power or fancy) when close enough to the rim
-    // A + S: take off from anywhere in front of the hoop
+    // S: dunk (power or fancy) when close enough to the rim; from farther out it still takes off,
+    // but only with a power dunk. A + S: take off from anywhere with every fancy move
     if (inp.hit('fancy') && hasBall && p.state === 'idle' && p.y === 0) {
       const hp = HOOPS[attackHoop(p.team)], d = hyp(hp.x - p.x, hp.z - p.z);
       const front = (p.x - hp.x) * hp.dir > -0.1;
-      if (canDunk(p) || (sprint && front && d <= LONG_DUNK_R)) startDunk(p, S_DUNKS);
-      else floatText(sprint ? '要面向籃框才能起飛' : '靠近籃框，或按住 A 從任何地方起飛', p.x, p.height + 0.9, p.z, '#c9d3ea', 16);
+      if (canDunk(p)) startDunk(p, S_DUNKS);
+      else if (front && d <= LONG_DUNK_R) startDunk(p, sprint ? S_DUNKS : POWER_DUNKS);
+      else floatText('要面向籃框才能起飛', p.x, p.height + 0.9, p.z, '#c9d3ea', 16);
     }
     // Space: crossover
     if (inp.hit('cross') && hasBall) crossover(p, ax);
@@ -2078,7 +2116,8 @@
       bn: game.banner ? { text: game.banner.text, sub: game.banner.sub, color: game.banner.color, t: r2(game.banner.t), dur: game.banner.dur } : null,
       tx: game.texts.map((t) => [t.text, r2(t.x), r2(t.y), r2(t.z), t.color, t.size, r2(t.t)]),
       p: players.map((p) => [r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vz), p.facing, STATES.indexOf(p.state),
-        r2(p.stateT), r2(p.runPhase), r2(p.follow), r2(p.reachT), p.dunk ? DUNKS.indexOf(p.dunk.type) : -1, p.userShot ? 1 : 0, p.dunk ? r2(p.dunk.up || DUNK_UP) : 0, p.dunk ? r2(p.dunk.slam || DUNK_SLAM) : 0]),
+        r2(p.stateT), r2(p.runPhase), r2(p.follow), r2(p.reachT), p.dunk ? DUNKS.indexOf(p.dunk.type) : -1, p.userShot ? 1 : 0, p.dunk ? r2(p.dunk.up || DUNK_UP) : 0, p.dunk ? r2(p.dunk.slam || DUNK_SLAM) : 0,
+        r2(Math.max(0, p.crossT)), p.crossMove, r2(p.crossDur)]),
       b: [r2(ball.x), r2(ball.y), r2(ball.z), r2(ball.rot), ball.holder ? players.indexOf(ball.holder) : -1],
       h: [r2(HOOPS[0].shake), r2(HOOPS[0].net), r2(HOOPS[1].shake), r2(HOOPS[1].net)],
       c: ctrl.map((p) => (p ? players.indexOf(p) : -1)),
@@ -2106,6 +2145,7 @@
         p.state = STATES[a[6]] || 'idle'; p.stateT = a[7]; p.runPhase = a[8]; p.follow = a[9]; p.reachT = a[10];
         p.dunk = a[11] >= 0 && DUNKS[a[11]] ? { type: DUNKS[a[11]], hp: HOOPS[attackHoop(p.team)], up: a[13] || DUNK_UP, slam: a[14] || DUNK_SLAM } : null;
         p.userShot = !!a[12];
+        p.crossT = Number(a[15]) || 0; p.crossMove = a[16] | 0; p.crossDur = Number(a[17]) || 0.4;
       });
       const b = m.b;
       ball.nx = b[0]; ball.ny = b[1]; ball.nz = b[2]; ball.rot = b[3];
@@ -2864,6 +2904,7 @@
     ctx.scale(u, u);
     const ducking = p.duckT > 0 && !air;
     if (ducking) ctx.scale(1.08, 0.78); // crouched under the dunker flying over his head
+    if (p.crossT > 0 && p.crossMove === 3 && hasBall) ctx.scale(Math.cos(Math.PI * 2 * (1 - p.crossT / p.crossDur)), 1); // spin move
     if (p.state === 'dunk' && p.dunk) {
       const t = p.dunk.type.en, turns = t.includes('360') ? 1 : t.includes('540') ? 1.5 : 0;
       if (turns) {
@@ -2888,6 +2929,7 @@
     else if (air) { hf = [0.16, -2.05 * hs]; hb = [-0.08, -2.0 * hs]; }
     else if (celebrate) { const w = Math.sin(game.time * 14) * 0.08; hf = [0.3 + w, -1.95 * hs]; hb = [-0.3 - w, -1.95 * hs]; }
     else if (p.reachT > 0) { hf = [0.62, -0.85 * hs]; hb = [-0.15, -0.8 * hs]; }
+    else if (hasBall && p.crossT > 0) { hf = [clamp(ballRel[0], -0.45, 0.42), -Math.max(0.5, ball.y - p.y + 0.1)]; hb = [-0.14, -0.7 * hs]; }
     else if (hasBall) { hf = [0.36, -Math.max(0.6, ball.y - p.y + 0.1)]; hb = [-0.14 - sw * 0.1, -0.68 * hs]; }
     else if (oppHas && hyp(ball.holder.x - p.x, ball.holder.z - p.z) < 2.6) { hf = [0.45, -1.05 * hs]; hb = [-0.32, -1.1 * hs]; }
     else { hf = [0.27 + sw * 0.2, -0.6 * hs]; hb = [-0.12 - sw * 0.2, -0.62 * hs]; }
@@ -3175,7 +3217,7 @@
     const online = game.online || !!net.role;
     const show = online ? 0 : game.playTime < 25 ? 1 : 0.45;
     ctx.globalAlpha = show;
-    const txt = '方向鍵 移動 · A/Shift 衝刺 · W 跳（籃板｜蓋帽）· D 投籃 · S 灌籃/抄截 · A+S 遠距灌籃 · X 傳球/換人 · R 空中接力 · 空白 晃人 · '
+    const txt = '方向鍵 移動 · A/Shift 衝刺 · W 跳（籃板｜蓋帽）· D 投籃 · S 灌籃/抄截 · A+S 花式遠距灌籃 · X 傳球/換人 · R 空中接力 · 空白 運球晃人 · '
       + (game.online || net.role ? 'Esc 離開對戰' : 'P 暫停 · Q 結束比賽') + ' · M 靜音';
     ctx.font = font(13, 600); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const w = ctx.measureText(txt).width + 24;
@@ -3242,8 +3284,8 @@
 
     ctx.font = font(13, 600); ctx.fillStyle = '#9fb0d0';
     const lines = input.touch
-      ? ['左側搖桿移動（推到底自動衝刺）· 投籃鍵：按住放開投籃，防守時抄截', '跳躍鍵：籃板 / 蓋帽 · 傳球鍵：傳球 / 換人 · 晃人鍵 · 接力鍵：空中接力 · 灌籃鍵：籃下灌籃（開衝刺可從任何地方起飛）· 衝刺鍵點一下開關']
-      : ['方向鍵 移動 · A/Shift 衝刺 · W 跳（搶籃板 / 蓋火鍋）', 'D 投籃（按住，綠區放開）· S 灌籃 / 防守抄截 · A+S 遠距離起飛灌籃 · X 傳球/換人 · R 空中接力 · 空白 晃人 · Enter 開始'];
+      ? ['左側搖桿移動（推到底自動衝刺）· 投籃鍵：按住放開投籃，防守時抄截', '跳躍鍵：籃板 / 蓋帽 · 傳球鍵：傳球 / 換人 · 晃人鍵 · 接力鍵：空中接力 · 灌籃鍵：灌籃，從任何地方都能起飛（開衝刺有更多花式）· 衝刺鍵點一下開關']
+      : ['方向鍵 移動 · A/Shift 衝刺 · W 跳（搶籃板 / 蓋火鍋）', 'D 投籃（按住，綠區放開）· S 灌籃（多遠都能飛）/ 防守抄截 · A+S 花式起飛灌籃 · X 傳球/換人 · R 空中接力 · 空白 運球晃人 · Enter 開始'];
     lines.forEach((l, i) => ctx.fillText(l, VW / 2, y + 540 + i * 20));
   }
 

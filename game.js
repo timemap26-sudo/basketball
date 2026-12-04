@@ -465,7 +465,7 @@
       wideK: clamp(Math.sqrt(r.kg / (r.height * r.height) / 24), 0.94, 1.18),
       x: 0, z: 0, y: 0, vx: 0, vz: 0, vy: 0, wantVx: 0, wantVz: 0, tx: 0, tz: 0,
       facing: team === 0 ? 1 : -1, state: 'idle', stateT: 0, runPhase: rand(0, 6), dribble: 0,
-      lockT: 0, stunT: 0, duckT: 0, stealCD: 0, reachT: 0, jumpAt: -1, aiT: 0, spot: [0, 1, 5][idx], spotT: rand(2, 5),
+      lockT: 0, stunT: 0, duckT: 0, downT: 0, stealCD: 0, reachT: 0, jumpAt: -1, aiT: 0, spot: [0, 1, 5][idx], spotT: rand(2, 5),
       cutT: 0, driveSide: Math.random() < 0.5 ? 1 : -1, sprint: false, releaseAt: 0, follow: 0,
       dunk: null, plan: 'drive', planT: 0, userShot: false, catchT: 0, blinkPh: rand(0, 4),
       crossT: 0, crossCD: 0, crossSide: 1,
@@ -799,12 +799,12 @@
     const pv = isHuman(p) && !game.demo ? posterVictim(p, hp, tx, tz) : null;
     if (pv) {
       type = POSTER_DUNK;
-      const need = pv.o.height * 0.8 + 0.3; // feet clear the top of his (ducked) head
+      const need = pv.o.height * 0.92 + 0.3; // feet clear the top of his head (he stays standing tall)
       const sd = 1 - Math.sqrt(1 - Math.min(0.95, pv.t)); // flight progress when passing over him
       up = Math.max(up, 0.62);
       lift = Math.max(lift, need * (pv.t > 0.8 ? 1 : 0.75));
       arc = clamp(Math.max(arc, (need - lift * Math.sin(sd * Math.PI / 2)) / Math.max(0.25, Math.sin(sd * Math.PI))), 0, 3.2);
-      pv.o.jumpAt = -1; pv.o.stunT = Math.max(pv.o.stunT, up + 0.3); pv.o.duckT = up + 0.35; // he ducks
+      pv.o.jumpAt = -1; pv.o.stunT = Math.max(pv.o.stunT, up + 0.3); // frozen, watching it fly over him
       floatText('飛越！', p.x, p.height + 1.2, p.z, '#ffd54a', 28);
       game.shake = Math.max(game.shake, 0.25);
     }
@@ -815,7 +815,7 @@
     } else if (set === FANCY_DUNKS) floatText('花式灌籃！', p.x, p.height + 1.2, p.z, '#ff9cf0', 24);
     p.dunk = {
       hp, hi, type, fx: p.x, fz: p.z, up, lift, arc, slam, dist: d, long: long > 0.5, tx, tz,
-      slammed: false, blockChecked: !!pv, over: pv ? pv.o : null, // can't be blocked: he's ducking
+      slammed: false, blockChecked: !!pv, over: pv ? pv.o : null, // can't be blocked: he's frozen under it
       rec: logShot(p, 2, true),
     };
     p.facing = -hp.dir;
@@ -883,6 +883,25 @@
     ball.ignore = p; ball.ignoreT = 1.0; ball.lastTeam = p.team; ball.pass = null;
     D.hp.shake = 1; game.shake = 0.4;
     sfx.dunk();
+    knockDown(p, D);
+  }
+
+  // the power dunks (暴力灌籃, 戰斧灌籃) and the poster dunk crash through whoever is under the rim:
+  // defenders close to the dunker at the slam are knocked flat for a moment
+  const KNOCK_DUNKS = [...POWER_DUNKS, POSTER_DUNK];
+  const DOWN_T = 1.5;
+  function knockDown(p, D) {
+    if (!KNOCK_DUNKS.includes(D.type)) return;
+    for (const o of teams[1 - p.team]) {
+      if (o.state === 'dunk' || o.downT > 0) continue;
+      if (o !== D.over && hyp(o.x - p.x, o.z - p.z) > 1.6) continue;
+      const dx = o.x - D.hp.x, dz = o.z - D.hp.z, dd = hyp(dx, dz) || 1;
+      o.downT = DOWN_T; o.stunT = Math.max(o.stunT, DOWN_T + 0.25); o.jumpAt = -1; o.duckT = 0;
+      if (o.state === 'shoot') o.state = 'idle';
+      o.vx = dx / dd * 2.6; o.vz = dz / dd * 2.6; o.wantVx = o.wantVz = 0;
+      o.facing = Math.sign(D.hp.x - o.x) || o.facing; // falls backwards, away from the rim
+      floatText('撞倒！', o.x, o.height + 0.6, o.z, '#ff6b6b', 26);
+    }
   }
 
   function passTo(p, r) {
@@ -1391,6 +1410,7 @@
     if (p.lockT > 0) p.lockT -= dt;
     if (p.stunT > 0) p.stunT -= dt;
     if (p.duckT > 0) p.duckT -= dt;
+    if (p.downT > 0) p.downT -= dt;
     if (p.stealCD > 0) p.stealCD -= dt;
     if (p.reachT > 0) p.reachT -= dt;
     if (p.crossCD > 0) p.crossCD -= dt;
@@ -1406,7 +1426,7 @@
     const grounded = p.y <= 0 && p.vy <= 0;
     if (grounded && p.state === 'idle') {
       let wx = p.wantVx, wz = p.wantVz;
-      if (p.lockT > 0) { wx = 0; wz = 0; }
+      if (p.lockT > 0 || p.downT > 0) { wx = 0; wz = 0; }
       if (p.stunT > 0) { wx *= 0.3; wz *= 0.3; }
       if (p.crossT > 0) { wx = p.vx; wz = p.vz; } // ride out the crossover burst
       const a = 32 * dt;
@@ -1683,6 +1703,7 @@
 
   function ai(p, dt) {
     if (p.state !== 'idle' || p.y > 0) return;
+    if (p.downT > 0) { p.wantVx = p.wantVz = 0; return; }
     if (game.phase === 'jump' || game.phase === 'break') { p.wantVx = p.wantVz = 0; return; }
     const h = ball.holder;
     if (h === p) return aiHolder(p, dt);
@@ -1713,6 +1734,7 @@
     const sp = (sprint ? SPRINT : RUN) * (hasBall ? 0.92 : 1) * p.spdK;
     p.wantVx = ax.x * sp; p.wantVz = ax.z * sp;
     p.sprint = sprint && ax.m > 0.1;
+    if (p.downT > 0) { p.wantVx = p.wantVz = 0; return; } // knocked down: wait to get back up
     if (game.phase === 'jump') {
       p.wantVx = p.wantVz = 0;
       return;
@@ -2067,7 +2089,7 @@
       bn: game.banner ? { text: game.banner.text, sub: game.banner.sub, color: game.banner.color, t: r2(game.banner.t), dur: game.banner.dur } : null,
       tx: game.texts.map((t) => [t.text, r2(t.x), r2(t.y), r2(t.z), t.color, t.size, r2(t.t)]),
       p: players.map((p) => [r2(p.x), r2(p.y), r2(p.z), r2(p.vx), r2(p.vz), p.facing, STATES.indexOf(p.state),
-        r2(p.stateT), r2(p.runPhase), r2(p.follow), r2(p.reachT), p.dunk ? DUNKS.indexOf(p.dunk.type) : -1, p.userShot ? 1 : 0, p.dunk ? r2(p.dunk.up || DUNK_UP) : 0, p.dunk ? r2(p.dunk.slam || DUNK_SLAM) : 0]),
+        r2(p.stateT), r2(p.runPhase), r2(p.follow), r2(p.reachT), p.dunk ? DUNKS.indexOf(p.dunk.type) : -1, p.userShot ? 1 : 0, p.dunk ? r2(p.dunk.up || DUNK_UP) : 0, p.dunk ? r2(p.dunk.slam || DUNK_SLAM) : 0, r2(Math.max(0, p.downT))]),
       b: [r2(ball.x), r2(ball.y), r2(ball.z), r2(ball.rot), ball.holder ? players.indexOf(ball.holder) : -1],
       h: [r2(HOOPS[0].shake), r2(HOOPS[0].net), r2(HOOPS[1].shake), r2(HOOPS[1].net)],
       c: ctrl.map((p) => (p ? players.indexOf(p) : -1)),
@@ -2095,6 +2117,7 @@
         p.state = STATES[a[6]] || 'idle'; p.stateT = a[7]; p.runPhase = a[8]; p.follow = a[9]; p.reachT = a[10];
         p.dunk = a[11] >= 0 && DUNKS[a[11]] ? { type: DUNKS[a[11]], hp: HOOPS[attackHoop(p.team)], up: a[13] || DUNK_UP, slam: a[14] || DUNK_SLAM } : null;
         p.userShot = !!a[12];
+        p.downT = Number(a[15]) || 0;
       });
       const b = m.b;
       ball.nx = b[0]; ball.ny = b[1]; ball.nz = b[2]; ball.rot = b[3];
@@ -2853,6 +2876,12 @@
     ctx.scale(u, u);
     const ducking = p.duckT > 0 && !air;
     if (ducking) ctx.scale(1.08, 0.78); // crouched under the dunker flying over his head
+    if (p.downT > 0) {
+      // knocked down: topple onto his back, lie there, then get back up
+      const k = Math.min(1, (DOWN_T - p.downT) / 0.16, p.downT / 0.3);
+      ctx.translate(0, -0.3 * hs * k);
+      ctx.rotate(-f * k * Math.PI / 2);
+    }
     if (p.state === 'dunk' && p.dunk) {
       const t = p.dunk.type.en, turns = t.includes('360') ? 1 : t.includes('540') ? 1.5 : 0;
       if (turns) {
@@ -2894,7 +2923,7 @@
       ctx.beginPath(); ctx.ellipse(x + 0.06, y - 0.05, 0.15, 0.085, 0, 0, 6.283); blob(front ? T.color : shade(T.color.length === 7 ? T.color : '#888888', 0.8));
       ctx.fillStyle = '#fff'; ctx.fillRect(x - 0.08, y - 0.02, 0.28, 0.025);
     };
-    const mood = celebrate ? 'happy' : (air || p.state === 'dunk' || p.duckT > 0) ? 'wow' : 'smile';
+    const mood = celebrate ? 'happy' : (air || p.state === 'dunk' || p.duckT > 0 || p.downT > 0) ? 'wow' : 'smile';
 
     ctx.save(); ctx.scale(f, 1);
     // back leg + arm

@@ -63,7 +63,8 @@
   }
   const DIFFS = [
     { name: '簡單', oppSkill: 0.5, steal: 0.12, block: 0.3, lag: 2.6 },
-    { name: '普通', oppSkill: 0.7, steal: 0.24, block: 0.55, lag: 4.0 },
+    { name: '普通', oppSkill: 0.86, steal: 0.4, block: 0.75, lag: 6.0 },
+    // 困難: everything from 普通, plus the CPU fires 10-point bombs from past half court nearly every trip
     { name: '困難', oppSkill: 0.86, steal: 0.4, block: 0.75, lag: 6.0 },
   ];
   const QUARTER_OPTS = [1, 2, 3, 5];
@@ -472,8 +473,10 @@
     };
   }
   const reachOf = (p) => p.height * 1.22 + p.y + (p.y > 0.05 ? 0.15 : 0);
-  // the hard CPU also goes for long bombs, alley-oops and long take-off dunks
-  const hardCpu = (p) => !game.demo && cpuTeam(p.team) && game.diff === 2;
+  // the CPU on 普通 and 困難 also goes for long bombs, alley-oops and long take-off dunks
+  const hardCpu = (p) => !game.demo && cpuTeam(p.team) && game.diff >= 1;
+  // on 困難 the CPU keeps launching 10-point shots from past half court, and nearly all of them go in
+  const tenCpu = (p) => !game.demo && cpuTeam(p.team) && game.diff === 2;
   // how hard a team has to chase the score: 0 = not behind, 3 = way behind or running out of time
   function chaseLevel(team) {
     const behind = game.score[1 - team] - game.score[team];
@@ -579,7 +582,9 @@
     // a hard CPU picks a highlight play for the trip: a 4- to 10-point bomb, a long take-off dunk or an alley-oop
     p.special = null;
     p.chase = 0;
-    if (hardCpu(p)) {
+    if (tenCpu(p)) {
+      p.plan = 'deep'; p.chase = 3; p.deepR = rand(12.9, 13.8);
+    } else if (hardCpu(p)) {
       // trailing, it goes for the big shots: more bombs, from farther out, and half-court 10s when desperate
       const ch = chaseLevel(p.team), deepP = [0.6, 0.7, 0.85, 0.92][ch];
       const r = Math.random();
@@ -716,7 +721,7 @@
     const opt = !game.demo && !cpuTeam(p.team) ? THREE_OPTS[game.threeIdx] : null;
     // the hard CPU is a deadly shooter: about 80% of its jump shots go in, from 2 points out to 10,
     // a little less with a defender right on it
-    const cpuBomb = !p.userShot && hardCpu(p) ? 0.81 * (1 - 0.1 * contest / 1.6) : null;
+    const cpuBomb = p.userShot ? null : tenCpu(p) && pts === 10 ? 0.96 : hardCpu(p) ? 0.81 * (1 - 0.1 * contest / 1.6) : null;
     const rate = green ? null : p.userShot && !light ? 0 : cpuBomb != null ? cpuBomb : opt;
     const sure = green || (rate != null && Math.random() < rate);
     if (sure) { tx = hp.x; tz = hp.z; }
@@ -1549,19 +1554,20 @@
     if (p.catchT > 0) {
       p.catchT -= dt;
       // catch-and-shoot from behind the arc when there's room
-      if (three && d < 8.6 && no.d > 1.3 && p.lockT <= 0 && p.state === 'idle' && p.y === 0 && game.phase === 'live') {
+      if (!tenCpu(p) && three && d < 8.6 && no.d > 1.3 && p.lockT <= 0 && p.state === 'idle' && p.y === 0 && game.phase === 'live') {
         p.catchT = 0;
         if (Math.random() < 0.6) return aiShoot(p);
       }
     }
     if (p.plan === 'three' && p.planT > 3.5) p.plan = 'drive';
-    if (p.plan === 'deep' && p.planT > (p.chase ? 8 : 6.5)) p.plan = 'drive';
+    if (p.plan === 'deep' && !tenCpu(p) && p.planT > (p.chase ? 8 : 6.5)) p.plan = 'drive';
     const hard = hardCpu(p);
 
     if (p.lockT <= 0 && p.aiT <= 0 && p.y === 0 && p.state === 'idle' && game.phase === 'live') {
       p.aiT = rand(0.18, 0.34);
       const sc = game.shotClock;
-      if (front && d < 2.9 && Math.random() < 0.8) return startDunk(p);
+      const tenRun = tenCpu(p) && p.plan === 'deep'; // on its way to the 10-point spot: no other shots
+      if (!tenRun && front && d < 2.9 && Math.random() < 0.8) return startDunk(p);
       if (hard) {
         // long take-off dunk from the distance picked for this trip (SKY WALK beyond 9 m)
         if (p.special === 'sky' && front && d > 4.2 && d <= p.skyD) { p.special = null; return startDunk(p, FANCY_DUNKS); }
@@ -1572,18 +1578,23 @@
         }
         // 4- to 10-point bombs: from the deep spot, or now and then when open
         if (p.plan === 'deep' && d > 7.55 && d < 16 && d < (p.deepR || 9) + 0.7 &&
-            (p.deepR < 12.4 || shotPoints(p.x, p.z, attackHoop(p.team)) === 10) && Math.random() < 0.75) {
-          if (p.chase) floatText(p.chase >= 3 ? '追分！10 分！' : '追分！', p.x, p.height + 1.0, p.z, '#ff8a5c', 22);
+            (p.deepR < 12.4 || shotPoints(p.x, p.z, attackHoop(p.team)) === 10) && (tenCpu(p) || Math.random() < 0.75)) {
+          if (tenCpu(p)) floatText('10 分！', p.x, p.height + 1.0, p.z, TEN_COLOR, 22);
+          else if (p.chase) floatText(p.chase >= 3 ? '追分！10 分！' : '追分！', p.x, p.height + 1.0, p.z, '#ff8a5c', 22);
           return aiShoot(p);
         }
         if (p.plan !== 'deep' && d > 7.55 && d < 16 && no.d > 1.1 && Math.random() < (d < 12.3 ? 0.14 : 0.03)) return aiShoot(p);
       }
+      if (tenRun) {
+        if ((sc < 2.2 || (game.clock > 0 && game.clock < 2.2)) && d < 15) return aiShoot(p);
+      } else {
       if (front && d > 4 && d < 13 && no.d > 2.2 && Math.random() < 0.04) return startDunk(p, FANCY_DUNKS);
       if (d > 7.55 && d < 11.6 && no.d > 2.6 && Math.random() < 0.05) return aiShoot(p);
       if (front && d < 4.0 && no.d > 1.1 && Math.random() < 0.3) return aiShoot(p);
       if (three && d < 8.4 && no.d > (p.plan === 'three' ? 1.15 : 1.8) && Math.random() < (p.plan === 'three' ? 0.5 : 0.2)) return aiShoot(p);
       if (!three && d > 3.5 && no.d > 1.7 && Math.random() < 0.18) return aiShoot(p);
       if ((sc < 2.2 || (game.clock > 0 && game.clock < 2.2)) && d < 15) return aiShoot(p);
+      }
       if (!(hard && p.plan === 'deep') && Math.random() < (d > 14 ? 0.05 : 0.17)) { // a deep-shot play keeps the ball
         const r = bestPassTarget(p, false);
         if (r) return passTo(p, r);
@@ -1591,7 +1602,7 @@
     }
     // movement
     let tx, tz, sprint = d > 11;
-    if (p.plan === 'deep' && d > 7.2) {
+    if (p.plan === 'deep' && (d > 7.2 || tenCpu(p))) {
       const R = p.deepR || 9, lim = R > 12.4 ? Math.acos(Math.min(1, 12.7 / R)) : 1.0; // a 10-point spot must be past half court
       const ang = clamp(Math.atan2(p.z - hp.z, (p.x - hp.x) * hp.dir), -lim, lim);
       tx = hp.x + hp.dir * Math.cos(ang) * R; tz = hp.z + Math.sin(ang) * R;
